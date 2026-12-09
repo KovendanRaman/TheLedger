@@ -44,7 +44,20 @@ describe("todayISO", () => {
 
 describe("paydayFor", () => {
   it("keeps a weekday payday as is", () => {
-    expect(paydayFor(2026, 12, SALARY)).toBe("2026-12-25"); // Friday
+    expect(paydayFor(2026, 11, SALARY)).toBe("2026-11-25"); // Wednesday
+  });
+
+  it("moves a public-holiday payday back to the previous business day", () => {
+    // 25 Dec 2026 is a Friday but Christmas Day → Thu 24 Dec
+    expect(paydayFor(2026, 12, SALARY)).toBe("2026-12-24");
+    // Good Friday 3 Apr 2026 → Thu 2 Apr
+    expect(paydayFor(2026, 4, { paydayDay: 3, paydayAdjust: "prev_business_day" })).toBe("2026-04-02");
+    // Family Day Mon 6 Apr 2026 → back over the weekend and Good Friday → Thu 2 Apr
+    expect(paydayFor(2026, 4, { paydayDay: 6, paydayAdjust: "prev_business_day" })).toBe("2026-04-02");
+  });
+
+  it("leaves holidays alone when paydayAdjust is none", () => {
+    expect(paydayFor(2026, 12, SALARY_NO_ADJUST)).toBe("2026-12-25");
   });
 
   it("moves a Saturday payday back to Friday", () => {
@@ -85,12 +98,12 @@ describe("getCycle", () => {
   it("starts on payday (inclusive) and ends on the next payday (exclusive)", () => {
     const c = getCycle("2026-12-08", SALARY);
     expect(c.start).toBe("2026-11-25");
-    expect(c.end).toBe("2026-12-25");
+    expect(c.end).toBe("2026-12-24"); // Christmas → Thu 24 Dec
   });
 
   it("payday itself belongs to the new cycle", () => {
-    expect(getCycle("2026-12-25", SALARY).start).toBe("2026-12-25");
-    expect(getCycle("2026-12-24", SALARY).end).toBe("2026-12-25");
+    expect(getCycle("2026-11-25", SALARY).start).toBe("2026-11-25");
+    expect(getCycle("2026-11-24", SALARY).end).toBe("2026-11-25");
   });
 
   it("handles the 25th on a Saturday", () => {
@@ -123,7 +136,7 @@ describe("getCycle", () => {
 
   it("rolls over from December into January", () => {
     expect(getCycle("2027-01-10", SALARY)).toMatchObject({
-      start: "2026-12-25",
+      start: "2026-12-24",
       end: "2027-01-25",
     });
     // 25 Dec 2027 is a Saturday → starts Fri 24 Dec
@@ -155,8 +168,8 @@ describe("getCycle", () => {
   });
 
   it("labels the cycle with its inclusive date range", () => {
-    expect(getCycle("2026-12-08", SALARY).label).toBe("25 Nov – 24 Dec 2026");
-    expect(getCycle("2027-01-10", SALARY).label).toBe("25 Dec 2026 – 24 Jan 2027");
+    expect(getCycle("2026-12-08", SALARY).label).toBe("25 Nov – 23 Dec 2026");
+    expect(getCycle("2027-01-10", SALARY).label).toBe("24 Dec 2026 – 24 Jan 2027");
   });
 
   it("rejects an out-of-range payday", () => {
@@ -176,7 +189,7 @@ describe("getCycleOffset", () => {
 
   it("steps forwards and backwards", () => {
     expect(getCycleOffset("2026-12-08", SALARY, 1)).toMatchObject({
-      start: "2026-12-25",
+      start: "2026-12-24",
       end: "2027-01-25",
     });
     expect(getCycleOffset("2026-12-08", SALARY, -1)).toMatchObject({
@@ -196,8 +209,8 @@ describe("getCycleOffset", () => {
 
 describe("daysLeft", () => {
   it("counts today up to (not including) next payday", () => {
-    expect(daysLeft("2026-12-08", SALARY)).toBe(17);
-    expect(daysLeft("2026-12-24", SALARY)).toBe(1);
-    expect(daysLeft("2026-12-25", SALARY)).toBe(31);
+    expect(daysLeft("2026-12-08", SALARY)).toBe(16);
+    expect(daysLeft("2026-12-23", SALARY)).toBe(1);
+    expect(daysLeft("2026-12-24", SALARY)).toBe(32);
   });
 });

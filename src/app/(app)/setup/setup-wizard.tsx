@@ -245,11 +245,11 @@ export function SetupWizard({ data }: { data: SetupData }) {
                 <input type="number" min={1} max={31} className={inputClass} value={paydayDay} onChange={(e) => setPaydayDay(e.target.value)} />
               </label>
               <div className="flex items-center justify-between gap-3">
-                <span className="text-[14px] font-medium">If payday falls on a weekend, use the Friday before</span>
+                <span className="text-[14px] font-medium">If payday falls on a weekend or public holiday, use the business day before</span>
                 <Switch
                   checked={paydayAdjust === "prev_business_day"}
                   onCheckedChange={(on) => setPaydayAdjust(on ? "prev_business_day" : "none")}
-                  aria-label="Move weekend paydays to Friday"
+                  aria-label="Move paydays off weekends and public holidays"
                 />
               </div>
             </div>

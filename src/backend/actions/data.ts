@@ -13,6 +13,10 @@ import {
   parentalLinks,
   incomes,
   incomeAllocations,
+  potMovements,
+  pots,
+  accountTransfers,
+  accounts,
 } from "@/backend/lib/db/schema";
 import { auth } from "@/backend/lib/auth";
 import type {
@@ -512,4 +516,102 @@ export async function getUserIncomes() {
     type: r.type,
     date: r.date,
   }));
+}
+
+// ─── Activity: income and transfers ───────────────────────────
+
+export interface ActivityItem {
+  id: string;
+  kind: "income" | "into_pot" | "out_of_pot" | "transfer";
+  date: string;
+  /** Always positive; `kind` says which way it went. */
+  amount: number;
+  title: string;
+  detail: string;
+  status?: "expected" | "received";
+  href: string;
+}
+
+/** Income, pot movements and account transfers, newest first (for the Activity page). */
+export async function getMoneyMovements(limit = 200): Promise<ActivityItem[]> {
+  const userId = await getAuthUserId();
+  if (!userId) return [];
+  const take = Math.min(Math.max(1, limit), 500);
+
+  const [incomeRows, potRows, transferRows, accountRows] = await Promise.all([
+    db
+      .select({
+        id: incomes.id,
+        date: incomes.date,
+        amount: incomes.netAmount,
+        source: incomes.source,
+        type: incomes.type,
+        status: incomes.status,
+      })
+      .from(incomes)
+      .where(eq(incomes.userId, userId))
+      .orderBy(desc(incomes.date))
+      .limit(take),
+    db
+      .select({
+        id: potMovements.id,
+        date: potMovements.date,
+        amount: potMovements.amount,
+        note: potMovements.note,
+        potName: pots.name,
+      })
+      .from(potMovements)
+      .innerJoin(pots, eq(potMovements.potId, pots.id))
+      .where(eq(potMovements.userId, userId))
+      .orderBy(desc(potMovements.date))
+      .limit(take),
+    db
+      .select()
+      .from(accountTransfers)
+      .where(eq(accountTransfers.userId, userId))
+      .orderBy(desc(accountTransfers.date))
+      .limit(take),
+    db.select({ id: accounts.id, name: accounts.name }).from(accounts).where(eq(accounts.userId, userId)),
+  ]);
+
+  const accountName = new Map(accountRows.map((a) => [a.id, a.name]));
+  const TYPE: Record<string, string> = {
+    salary: "Salary", bonus: "Bonus", side: "Side income", interest: "Interest",
+    gift: "Gift", refund: "Refund", other: "Income",
+  };
+
+  const items: ActivityItem[] = [
+    ...incomeRows.map((r) => ({
+      id: `inc-${r.id}`,
+      kind: "income" as const,
+      date: r.date,
+      amount: Number(r.amount),
+      title: r.source,
+      detail: TYPE[r.type] ?? "Income",
+      status: r.status,
+      href: "/income",
+    })),
+    ...potRows.map((r) => {
+      const n = Number(r.amount);
+      return {
+        id: `pot-${r.id}`,
+        kind: n >= 0 ? ("into_pot" as const) : ("out_of_pot" as const),
+        date: r.date,
+        amount: Math.abs(n),
+        title: n >= 0 ? `Into ${r.potName}` : `Out of ${r.potName}`,
+        detail: r.note ?? "Savings",
+        href: "/pots",
+      };
+    }),
+    ...transferRows.map((r) => ({
+      id: `tr-${r.id}`,
+      kind: "transfer" as const,
+      date: r.date,
+      amount: Number(r.amount),
+      title: `${accountName.get(r.fromAccountId) ?? "Account"} → ${accountName.get(r.toAccountId) ?? "Account"}`,
+      detail: r.note ?? "Transfer between accounts",
+      href: "/settings",
+    })),
+  ];
+  return items.sort((a, b) => b.date.localeCompare(a.date)).slice(0, take);
 }

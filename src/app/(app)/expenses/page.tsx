@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeatures } from "@/frontend/components/app-mode-provider";
+import { MoneyMovements } from "@/frontend/components/money-movements";
 import { useState, useMemo, useEffect, useCallback } from "react";
 import { BottomNav } from "@/frontend/components/bottom-nav";
 import { TransactionCard } from "@/frontend/components/transaction-card";
@@ -46,7 +48,51 @@ function formatRand(value: number) {
   return value.toLocaleString("en-ZA", { minimumFractionDigits: 2 });
 }
 
-export default function ExpensesPage() {
+/** Activity: expenses, plus income and transfers when budgeting or savings is on. */
+export default function ActivityPage() {
+  const { features } = useFeatures();
+  const [tab, setTab] = useState<"expenses" | "movements">("expenses");
+  const showTabs = features.budget || features.savings;
+
+  const tabs = showTabs ? (
+    <div className="flex p-1 bg-white dark:bg-[#1a1a2e] rounded-2xl border border-border/40 dark:border-white/10 mb-4" role="tablist" aria-label="Activity">
+      {([
+        ["expenses", "Expenses"],
+        ["movements", "Income & transfers"],
+      ] as const).map(([value, label]) => (
+        <button
+          key={value}
+          role="tab"
+          aria-selected={tab === value}
+          onClick={() => setTab(value)}
+          className={cn(
+            "flex-1 h-9 rounded-xl text-[13px] font-semibold transition-colors",
+            tab === value ? "bg-primary text-white" : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
+  if (tab === "movements") {
+    return (
+      <PageTransition className="min-h-screen bg-[#F4F5FB] dark:bg-[#0f0f14] pb-32 md:pb-12 text-foreground">
+        <div className="px-4 sm:px-6 md:px-10 mx-auto w-full max-w-4xl pt-10">
+          <h1 className="text-[22px] sm:text-[28px] font-bold tracking-tight mb-4">Activity</h1>
+          {tabs}
+          <MoneyMovements />
+        </div>
+        <BottomNav className="lg:hidden" />
+      </PageTransition>
+    );
+  }
+  return <ExpensesList tabs={tabs} />;
+}
+
+function ExpensesList({ tabs }: { tabs: React.ReactNode }) {
+  const { features } = useFeatures();
   const [allTxns, setAllTxns] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState(MOCK_CATEGORIES);
   const [loading, setLoading] = useState(true);
@@ -164,7 +210,8 @@ export default function ExpensesPage() {
       <div className="px-4 sm:px-6 md:px-10 mx-auto w-full max-w-4xl">
 
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 pt-10 pb-5">
+        {tabs && <div className="pt-10">{tabs}</div>}
+        <div className={cn("flex items-center justify-between gap-3 pb-5", tabs ? "pt-2" : "pt-10")}>
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/dashboard"
@@ -190,13 +237,13 @@ export default function ExpensesPage() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
-            <Link
+            {features.parentBilling && <Link
               href="/invoices"
               className="p-2.5 rounded-full bg-white dark:bg-[#1a1a2e] border border-border/40 dark:border-white/10 shadow-sm hover:border-primary/40 hover:shadow-md transition-[border-color,box-shadow,transform] duration-150 active:scale-[0.95] hidden sm:block"
               title="Invoices"
             >
               <FileText className="h-5 w-5 text-foreground" />
-            </Link>
+            </Link>}
             <Link
               href="/add"
               className="p-2.5 rounded-full text-white shadow-[0_4px_12px_rgba(99,102,241,0.3)] flex items-center justify-center transition-[opacity,transform] duration-150 hover:opacity-90 active:scale-[0.95]"
