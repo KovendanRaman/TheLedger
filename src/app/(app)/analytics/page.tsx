@@ -24,7 +24,7 @@ import { cn } from "@/backend/lib/utils";
 import { TransactionListSkeleton, Shimmer } from "@/frontend/components/transaction-card-skeleton";
 import { format, subDays, subMonths, startOfMonth, endOfMonth, parseISO, isAfter, isBefore, isSameMonth, differenceInDays } from "date-fns";
 import { DateRange } from "react-day-picker";
-import { useAppMode } from "@/frontend/components/app-mode-provider";
+import { useFeatures } from "@/frontend/components/app-mode-provider";
 import { Calendar } from "@/frontend/components/ui/calendar";
 
 type Period = "month" | "year" | "all" | "custom";
@@ -146,7 +146,10 @@ function AnalyticsSkeleton({ appMode }: { appMode: "INVOICE" | "ALLOWANCE" }) {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function AnalyticsPage() {
-  const { appMode } = useAppMode();
+  const { features } = useFeatures();
+  // Phase 6 reworks analytics around pay cycles. Until then, users with parent
+  // billing keep the billable/personal view; everyone else gets income vs spend.
+  const appMode: "INVOICE" | "ALLOWANCE" = features.parentBilling ? "INVOICE" : "ALLOWANCE";
   const [allTxns, setAllTxns] = useState<Transaction[]>([]);
   const [allIncomes, setAllIncomes] = useState<Awaited<ReturnType<typeof getUserIncomes>>>([]);
   const [categories, setCategories] = useState<Category[]>(MOCK_CATEGORIES);

@@ -152,3 +152,20 @@ export function describeRule(rule: ScheduleRule): string {
     }
   }
 }
+
+/**
+ * Rough amount per month, for planning (e.g. the setup wizard's "not yet
+ * given a job" counter). Weekly ≈ 52/12 a month, yearly ≈ 1/12, once = 0.
+ */
+export function monthlyEquivalentCents(frequency: ScheduleFrequency, amountCents: number): number {
+  switch (frequency) {
+    case "monthly":
+      return amountCents;
+    case "weekly":
+      return Math.round((amountCents * 52) / 12);
+    case "annual":
+      return Math.round(amountCents / 12);
+    case "once":
+      return 0;
+  }
+}

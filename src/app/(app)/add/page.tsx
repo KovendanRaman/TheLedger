@@ -27,7 +27,7 @@ import { IS_MOCK_MODE, MOCK_CATEGORIES } from "@/backend/lib/mock-data";
 import { ChevronLeft, Receipt, Loader2, PlusCircle, ArrowDownCircle, ArrowUpCircle, ArrowLeftRight } from "lucide-react";
 import { TransferForm } from "@/frontend/components/transfer-form";
 import Link from "next/link";
-import { useAppMode } from "@/frontend/components/app-mode-provider";
+import { useFeatures } from "@/frontend/components/app-mode-provider";
 import { cn } from "@/backend/lib/utils";
 
 const INCOME_TYPE_OPTIONS: [IncomeType, string][] = [
@@ -42,7 +42,7 @@ const INCOME_TYPE_OPTIONS: [IncomeType, string][] = [
 
 export default function AddTransactionPage() {
   const router = useRouter();
-  const { appMode } = useAppMode();
+  const { features } = useFeatures();
   const [isPending, startTransition] = useTransition();
 
   const [activeTab, setActiveTab] = useState<"expense" | "income" | "transfer">("expense");
@@ -150,11 +150,11 @@ export default function AddTransactionPage() {
           <ChevronLeft className="h-5 w-5 text-foreground" />
         </Link>
         <h1 className="text-2xl font-bold tracking-tight text-foreground">
-           {appMode === "ALLOWANCE" ? "Log Activity" : "Add Expense"}
+           {features.budget ? "Log Activity" : "Add Expense"}
         </h1>
       </div>
 
-      {appMode === "ALLOWANCE" && (
+      {(features.budget || features.savings) && (
         <div className="px-5 mb-6">
           <div className="flex p-1 bg-muted/40 dark:bg-white/5 rounded-[1.25rem] border border-border/40 dark:border-white/10">
             <button
@@ -170,7 +170,7 @@ export default function AddTransactionPage() {
               <ArrowDownCircle className="h-4 w-4" />
               Expense
             </button>
-            <button
+            {features.budget && <button
               onClick={() => setActiveTab("income")}
               type="button"
               className={cn(
@@ -182,7 +182,7 @@ export default function AddTransactionPage() {
             >
               <ArrowUpCircle className="h-4 w-4" />
               Income
-            </button>
+            </button>}
             <button
               onClick={() => setActiveTab("transfer")}
               type="button"
@@ -265,7 +265,7 @@ export default function AddTransactionPage() {
             />
           </div>
 
-          {appMode === "INVOICE" && (
+          {features.parentBilling && (
             <>
               <label
                 htmlFor="is_invoicable"
@@ -327,7 +327,7 @@ export default function AddTransactionPage() {
           </Button>
         </form>
       ) : activeTab === "transfer" ? (
-        <TransferForm />
+        <TransferForm allowPots={features.savings} />
       ) : (
         <form onSubmit={handleIncomeSubmit} className="px-5 space-y-6">
           <div className="space-y-2">

@@ -96,12 +96,18 @@ export const users = pgTable("users", {
   fullName: text("full_name"),
   isSharingEnabled: boolean("is_sharing_enabled").notNull().default(true),
   theme: text("theme").notNull().default("light"),
-  /** @deprecated Replaced by feature flags in Phase 5 (spec §3). */
+  /** @deprecated No longer read; replaced by the feature_* columns. Drop in a later release. */
   appMode: appModeEnum("app_mode").notNull().default("INVOICE"),
   /** @deprecated Copied to payday_day in Phase 1; drop in a later phase. */
   allowanceResetDay: integer("allowance_reset_day").notNull().default(1),
   paydayDay: integer("payday_day").notNull().default(25),
   paydayAdjust: paydayAdjustEnum("payday_adjust").notNull().default("prev_business_day"),
+  // Feature switches (spec §3), replacing app_mode.
+  featureBudget: boolean("feature_budget").notNull().default(true),
+  featureParentBilling: boolean("feature_parent_billing").notNull().default(false),
+  featureSavings: boolean("feature_savings").notNull().default(true),
+  /** When the setup wizard was finished or skipped; null = show it. */
+  onboardedAt: timestamp("onboarded_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

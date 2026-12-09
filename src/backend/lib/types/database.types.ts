@@ -1,7 +1,10 @@
 // ─── Enums ────────────────────────────────────────────────────
 export type TransactionStatus = "pending" | "invoiced" | "paid";
 export type InvoiceStatus = "open" | "paid";
+/** @deprecated Legacy signup choice; mapped to Features. */
 export type AppMode = "INVOICE" | "ALLOWANCE";
+export type { Features } from "../features";
+import type { Features } from "../features";
 export type PaydayAdjust = "none" | "prev_business_day";
 export type AccountType = "current" | "savings" | "credit_card" | "cash" | "other";
 export type ScheduleDirection = "in" | "out" | "transfer";
@@ -49,7 +52,9 @@ export interface UserProfile {
   full_name: string | null;
   is_sharing_enabled: boolean;
   theme: Theme;
-  appMode: AppMode;
+  features: Features;
+  /** ISO timestamp when setup was finished or skipped; null = not yet. */
+  onboardedAt: string | null;
   paydayDay: number;
   paydayAdjust: PaydayAdjust;
 }
@@ -209,6 +214,34 @@ export interface CycleView {
   occurrences: Occurrence[];
 }
 
+export interface DashboardEnvelope {
+  categoryId: string;
+  name: string;
+  color: string;
+  budget: number;
+  spent: number;
+  left: number;
+  status: "ok" | "warn" | "over";
+}
+
+export interface DashboardPot {
+  id: string;
+  name: string;
+  value: number;
+  targetAmount: number | null;
+  /** 0–100 towards the target, or null without one. */
+  goalPct: number | null;
+}
+
+export interface DashboardBilling {
+  /** Billable, not yet on a statement. */
+  pendingTotal: number;
+  pendingCount: number;
+  /** On statements sent but not yet paid. */
+  openTotal: number;
+  openCount: number;
+}
+
 export interface AllowanceDashboardData {
   safeToSpend: number;
   /** Safe to Spend divided by days left, floored at 0. */
@@ -234,4 +267,10 @@ export interface AllowanceDashboardData {
   recentTxns: Transaction[];
   /** Outgoing and savings occurrences still to come this cycle. */
   upcoming: Occurrence[];
+  /** The five fullest budget envelopes this cycle. */
+  envelopes: DashboardEnvelope[];
+  /** Open pots (null when savings is switched off). */
+  pots: DashboardPot[] | null;
+  /** Parent billing summary (null when billing is switched off). */
+  billing: DashboardBilling | null;
 }

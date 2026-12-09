@@ -232,7 +232,8 @@ async function getOwnedPot(userId: string, id: string) {
   return row;
 }
 
-export async function createPot(input: PotInput): Promise<Result> {
+/** Creates a pot. Returns its id (the setup wizard attaches a contribution to it). */
+export async function createPot(input: PotInput): Promise<Result & { id?: string }> {
   try {
     const userId = await requireUserId();
     const values = parsePotInput(input);
@@ -240,9 +241,12 @@ export async function createPot(input: PotInput): Promise<Result> {
       .select({ max: sql<number>`coalesce(max(${pots.sortOrder}), 0)` })
       .from(pots)
       .where(eq(pots.userId, userId));
-    await db.insert(pots).values({ userId, ...values, sortOrder: Number(max) + 1 });
+    const [row] = await db
+      .insert(pots)
+      .values({ userId, ...values, sortOrder: Number(max) + 1 })
+      .returning({ id: pots.id });
     revalidate();
-    return {};
+    return { id: row.id };
   } catch (err) {
     return fail(err, "Could not create the pot.");
   }

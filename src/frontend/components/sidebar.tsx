@@ -6,22 +6,10 @@ import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import { cn } from "@/backend/lib/utils";
 import { useTheme } from "@/frontend/components/theme-provider";
-import {
-  LayoutDashboard,
-  ArrowLeftRight,
-  FileText,
-  PieChart,
-  Settings,
-  LogOut,
-  Moon,
-  Sun,
-  Pin,
-  PinOff,
-  CalendarClock,
-  Wallet,
-  Target,
-  PiggyBank,
-} from "lucide-react";
+import { LogOut, Moon, Sun, Pin, PinOff } from "lucide-react";
+import { navItems as featureNavItems } from "@/backend/lib/features";
+import { useFeatures } from "@/frontend/components/app-mode-provider";
+import { NAV_ICONS } from "@/frontend/components/nav-icons";
 
 export function Sidebar() {
   const pathname = usePathname();
@@ -39,17 +27,8 @@ export function Sidebar() {
     localStorage.setItem("sidebar-pinned", String(isPinned));
   }, [isPinned]);
 
-  const navItems = [
-    { href: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
-    { href: "/expenses", icon: ArrowLeftRight, label: "Transactions" },
-    { href: "/schedule", icon: CalendarClock, label: "Schedule" },
-    { href: "/income", icon: Wallet, label: "Income" },
-    { href: "/budgets", icon: Target, label: "Budgets" },
-    { href: "/pots", icon: PiggyBank, label: "Savings" },
-    { href: "/invoices", icon: FileText, label: "Statements" },
-    { href: "/analytics", icon: PieChart, label: "Analytics" },
-    { href: "/settings", icon: Settings, label: "Settings" },
-  ];
+  const { features } = useFeatures();
+  const navItems = featureNavItems(features).map((i) => ({ ...i, icon: NAV_ICONS[i.id] }));
 
   return (
     <aside

@@ -22,7 +22,9 @@ export const MOCK_PROFILE: UserProfile = {
   full_name: "Thabo Dlamini",
   is_sharing_enabled: true,
   theme: "light",
-  appMode: "INVOICE",
+  // Mock mode shows everything, including parent billing.
+  features: { budget: true, parentBilling: true, savings: true },
+  onboardedAt: "2026-01-01T00:00:00.000Z",
   paydayDay: 25,
   paydayAdjust: "prev_business_day",
 };
@@ -469,5 +471,42 @@ export function getMockPotsView(): import("@/backend/actions/pots").PotsView {
         valuations: [{ id: "v1", value: 41250, date: today }],
       },
     ],
+  };
+}
+
+// ─── Mock home dashboard ──────────────────────────────────────
+
+export function getMockHomeData(): import("@/backend/lib/types/database.types").AllowanceDashboardData {
+  const today = todayISO();
+  const cycle = getCycleOffset(today, MOCK_CYCLE, 0);
+  const view = getMockScheduleView();
+  const occurrences = view.cycles[1].occurrences;
+  const budgets = getMockBudgetView().cycles[1];
+  return {
+    safeToSpend: 9214.33,
+    perDay: 541.43,
+    baseline: 23810.55,
+    incomeExpected: 0,
+    unallocatedWindfall: 10000,
+    incomeToConfirm: [],
+    obligations: 5169.99,
+    saved: 1500,
+    variableSpend: 7926.23,
+    cycleStart: cycle.start,
+    cycleEnd: cycle.end,
+    daysLeft: 17,
+    recentTxns: MOCK_TRANSACTIONS.slice(0, 5),
+    upcoming: occurrences.filter((o) => o.status === "upcoming"),
+    envelopes: budgets.envelopes
+      .filter((e) => e.inCycle)
+      .map((e) => ({
+        categoryId: e.category.id, name: e.category.name, color: e.category.color,
+        budget: e.budget, spent: e.spent, left: e.left, status: e.status,
+      })),
+    pots: getMockPotsView().pots.map((p) => ({
+      id: p.id, name: p.name, value: p.value, targetAmount: p.targetAmount,
+      goalPct: p.targetAmount ? Math.round((p.value / p.targetAmount) * 100) : null,
+    })),
+    billing: { pendingTotal: 1450, pendingCount: 4, openTotal: 1450, openCount: 3 },
   };
 }

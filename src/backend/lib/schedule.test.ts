@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { describeRule, occurrenceDates, validateRule, type ScheduleRule } from "./schedule";
+import { describeRule, monthlyEquivalentCents, occurrenceDates, validateRule, type ScheduleRule } from "./schedule";
 import { getCycleOffset, type CycleSettings } from "./cycle";
 
 const SALARY: CycleSettings = { paydayDay: 25, paydayAdjust: "prev_business_day" };
@@ -159,5 +159,14 @@ describe("describeRule", () => {
     expect(describeRule(rule({ frequency: "once", dayOfMonth: null, startDate: "2027-01-15" }))).toBe(
       "Once on 15 Jan 2027"
     );
+  });
+});
+
+describe("monthlyEquivalentCents", () => {
+  it("converts each frequency to a rough monthly amount", () => {
+    expect(monthlyEquivalentCents("monthly", 50_000)).toBe(50_000);
+    expect(monthlyEquivalentCents("weekly", 12_000)).toBe(52_000);
+    expect(monthlyEquivalentCents("annual", 120_000)).toBe(10_000);
+    expect(monthlyEquivalentCents("once", 99_999)).toBe(0);
   });
 });

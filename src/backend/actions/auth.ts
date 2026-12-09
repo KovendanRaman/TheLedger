@@ -37,6 +37,10 @@ export async function registerUser(
       passwordHash,
       fullName: fullName.trim(),
       appMode,
+      // The sign-up choice maps to feature switches (spec §3).
+      featureBudget: true,
+      featureParentBilling: appMode === "INVOICE",
+      featureSavings: true,
     }),
     db.insert(accounts).values({
       userId,

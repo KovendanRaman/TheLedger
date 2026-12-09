@@ -25,7 +25,9 @@ import type {
   Occurrence,
 } from "@/backend/lib/types/database.types";
 import { addDays, daysLeft, getCycle, todayISO } from "@/backend/lib/cycle";
-import { toCents } from "@/backend/lib/money";
+import { sumCents, toCents } from "@/backend/lib/money";
+import { loadBudgetCycles } from "@/backend/lib/server/envelopes";
+import { getPotsView } from "@/backend/actions/pots";
 import { loadCycleBudget } from "@/backend/lib/server/cycle-budget";
 import {
   ensureOccurrences,
@@ -255,7 +257,10 @@ export async function getUserProfile(): Promise<UserProfile | null> {
       fullName: users.fullName,
       isSharingEnabled: users.isSharingEnabled,
       theme: users.theme,
-      appMode: users.appMode,
+      featureBudget: users.featureBudget,
+      featureParentBilling: users.featureParentBilling,
+      featureSavings: users.featureSavings,
+      onboardedAt: users.onboardedAt,
       paydayDay: users.paydayDay,
       paydayAdjust: users.paydayAdjust,
     })
@@ -272,7 +277,12 @@ export async function getUserProfile(): Promise<UserProfile | null> {
     full_name: u.fullName,
     is_sharing_enabled: u.isSharingEnabled,
     theme: (u.theme === "dark" ? "dark" : "light") as "light" | "dark",
-    appMode: u.appMode,
+    features: {
+      budget: u.featureBudget,
+      parentBilling: u.featureParentBilling,
+      savings: u.featureSavings,
+    },
+    onboardedAt: u.onboardedAt ? u.onboardedAt.toISOString() : null,
     paydayDay: u.paydayDay,
     paydayAdjust: u.paydayAdjust,
   };
@@ -340,7 +350,66 @@ export async function getAllowanceDashboardData(): Promise<AllowanceDashboardDat
     toCents(bonusTotals[0]?.total ?? "0") - toCents(bonusTotals[0]?.allocated ?? "0")
   );
 
+  const [featureRow] = await db
+    .select({ savings: users.featureSavings, billing: users.featureParentBilling })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+
+  const [envelopeData, potsView, billingRows] = await Promise.all([
+    loadBudgetCycles(userId, settings, today, [0]),
+    featureRow?.savings ? getPotsView() : Promise.resolve(null),
+    featureRow?.billing
+      ? db
+          .select({ status: transactions.status, amount: transactions.amount })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.userId, userId),
+              eq(transactions.isInvoicable, true),
+              or(eq(transactions.status, "pending"), eq(transactions.status, "invoiced"))
+            )
+          )
+      : Promise.resolve(null),
+  ]);
+
+  const envelopes = envelopeData.cycles[0].envelopes
+    .filter((e) => e.inCycle)
+    .sort((a, b) => (b.budget > 0 ? b.spent / b.budget : 0) - (a.budget > 0 ? a.spent / a.budget : 0))
+    .slice(0, 5)
+    .map((e) => ({
+      categoryId: e.category.id,
+      name: e.category.name,
+      color: e.category.color,
+      budget: e.budget,
+      spent: e.spent,
+      left: e.left,
+      status: e.status,
+    }));
+
+  const billing = billingRows
+    ? {
+        pendingTotal: sumCents(billingRows.filter((r) => r.status === "pending").map((r) => r.amount)) / 100,
+        pendingCount: billingRows.filter((r) => r.status === "pending").length,
+        openTotal: sumCents(billingRows.filter((r) => r.status === "invoiced").map((r) => r.amount)) / 100,
+        openCount: billingRows.filter((r) => r.status === "invoiced").length,
+      }
+    : null;
+
   return {
+    envelopes,
+    billing,
+    pots: potsView
+      ? potsView.pots
+          .filter((p) => !p.isArchived)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            value: p.value,
+            targetAmount: p.targetAmount,
+            goalPct: p.targetAmount ? Math.min(100, Math.round((p.value / p.targetAmount) * 100)) : null,
+          }))
+      : null,
     safeToSpend: budget.safeToSpend / 100,
     perDay: budget.perDay / 100,
     baseline: budget.incomeReceived / 100,

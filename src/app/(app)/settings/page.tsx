@@ -6,7 +6,7 @@ import { signOut } from "next-auth/react";
 import { getUserProfile, getParentalLinksForUser } from "@/backend/actions/data";
 import { updateSharingEnabled } from "@/backend/actions/auth";
 import {
-  updateAppMode,
+  updateFeatures,
   updatePaydaySettings,
 } from "@/backend/actions/allowance";
 import { AccountsSettings } from "@/frontend/components/accounts-settings";
@@ -15,7 +15,7 @@ import { BottomNav } from "@/frontend/components/bottom-nav";
 import { Switch } from "@/frontend/components/ui/switch";
 import { Label } from "@/frontend/components/ui/label";
 import { PageTransition } from "@/frontend/components/page-transition";
-import type { UserProfile, ParentalLink, AppMode, PaydayAdjust } from "@/backend/lib/types/database.types";
+import type { UserProfile, ParentalLink, Features, PaydayAdjust } from "@/backend/lib/types/database.types";
 import { IS_MOCK_MODE, MOCK_PROFILE, MOCK_PARENTAL_LINKS } from "@/backend/lib/mock-data";
 import {
   createParentalLink,
@@ -25,62 +25,12 @@ import {
 import {
   Share2, Copy, ExternalLink, Loader2, Shield, LogOut,
   BookOpen, Plus, Trash2, Check, Pencil, X, Link2,
-  Sun, Moon, Layers, TrendingUp, AlertTriangle,
-  CalendarDays, RefreshCw, DollarSign, ArrowRight,
+  Sun, Moon, Layers,
+  RefreshCw, DollarSign, ArrowRight,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/backend/lib/utils";
 import { useTheme } from "@/frontend/components/theme-provider";
-
-// ─── Confirmation Modal ───────────────────────────────────────
-function ConfirmModeModal({
-  open,
-  targetMode,
-  onConfirm,
-  onCancel,
-  pending,
-}: {
-  open: boolean;
-  targetMode: AppMode;
-  onConfirm: () => void;
-  onCancel: () => void;
-  pending: boolean;
-}) {
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onCancel} />
-      <div className="relative bg-white dark:bg-[#1a1a2e] rounded-[1.5rem] border border-border/50 dark:border-white/10 shadow-2xl p-6 max-w-sm w-full z-10">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="p-2.5 rounded-xl bg-amber-500/10">
-            <AlertTriangle className="h-5 w-5 text-amber-500" />
-          </div>
-          <p className="text-[16px] font-bold text-foreground">Switch to {targetMode === "ALLOWANCE" ? "Allowance" : "Invoice"} Mode?</p>
-        </div>
-        <p className="text-[13px] text-muted-foreground leading-relaxed mb-5">
-          {targetMode === "ALLOWANCE"
-            ? "Your dashboard will switch to a personal budget view. Invoice features will be hidden. Your existing invoices and transactions are not affected."
-            : "Your dashboard will switch back to the invoice tracking view. Your income sources and budget data are preserved."}
-        </p>
-        <div className="flex gap-3">
-          <button
-            onClick={onConfirm}
-            disabled={pending}
-            className="flex-1 h-11 rounded-xl gradient-primary text-white text-[13px] font-bold disabled:opacity-50 transition-all flex items-center justify-center gap-2"
-          >
-            {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Confirm"}
-          </button>
-          <button
-            onClick={onCancel}
-            className="px-5 h-11 rounded-xl bg-muted/40 dark:bg-white/10 text-[13px] font-semibold text-muted-foreground hover:bg-muted/60 transition-all"
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ─── Parental Link Card ───────────────────────────────────────
 function ParentalLinkCard({
@@ -319,6 +269,21 @@ function AddLinkForm({
 }
 
 // ─── Main Page ────────────────────────────────────────────────
+const FEATURE_INFO: Record<keyof Features, { title: string; description: string }> = {
+  budget: {
+    title: "Budgeting",
+    description: "Pay cycle, Safe to Spend, schedules, income and budgets.",
+  },
+  savings: {
+    title: "Savings & investments",
+    description: "Pots for your emergency fund, TFSA and goals.",
+  },
+  parentBilling: {
+    title: "Parent billing",
+    description: "Mark expenses as billable, send statements and share links. Existing share links keep working while sharing is on.",
+  },
+};
+
 export default function SettingsPage() {
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
@@ -326,10 +291,9 @@ export default function SettingsPage() {
   const [links, setLinks] = useState<ParentalLink[]>([]);
   const [loading, setLoading] = useState(true);
   const [sharingPending, startSharingTransition] = useTransition();
-  const [modePending, startModeTransition] = useTransition();
+  const [featuresPending, startFeaturesTransition] = useTransition();
   const [paydayPending, startPaydayTransition] = useTransition();
   const [showAddForm, setShowAddForm] = useState(false);
-  const [pendingMode, setPendingMode] = useState<AppMode | null>(null);
   const [paydayInput, setPaydayInput] = useState("25");
   const [paydayAdjust, setPaydayAdjust] = useState<PaydayAdjust>("prev_business_day");
 
@@ -337,7 +301,7 @@ export default function SettingsPage() {
     async function load() {
       setLoading(true);
       if (IS_MOCK_MODE) {
-        setProfile({ id: MOCK_PROFILE.id, email: MOCK_PROFILE.email, full_name: MOCK_PROFILE.full_name, is_sharing_enabled: MOCK_PROFILE.is_sharing_enabled, theme: MOCK_PROFILE.theme, appMode: "INVOICE", paydayDay: MOCK_PROFILE.paydayDay, paydayAdjust: MOCK_PROFILE.paydayAdjust });
+        setProfile({ id: MOCK_PROFILE.id, email: MOCK_PROFILE.email, full_name: MOCK_PROFILE.full_name, is_sharing_enabled: MOCK_PROFILE.is_sharing_enabled, theme: MOCK_PROFILE.theme, features: MOCK_PROFILE.features, onboardedAt: MOCK_PROFILE.onboardedAt, paydayDay: MOCK_PROFILE.paydayDay, paydayAdjust: MOCK_PROFILE.paydayAdjust });
         setLinks(MOCK_PARENTAL_LINKS);
         setLoading(false);
         return;
@@ -375,23 +339,21 @@ export default function SettingsPage() {
     });
   }
 
-  function handleModeSwitch(mode: AppMode) {
-    if (profile?.appMode === mode) return;
-    setPendingMode(mode);
-  }
-
-  function confirmModeSwitch() {
-    if (!pendingMode) return;
-    startModeTransition(async () => {
-      const { error } = await updateAppMode(pendingMode);
+  function toggleFeature(key: keyof Features, on: boolean) {
+    if (!profile) return;
+    if (IS_MOCK_MODE) {
+      toast.info("[Mock] Connect a database to change features.");
+      return;
+    }
+    startFeaturesTransition(async () => {
+      const { error } = await updateFeatures({ [key]: on });
       if (error) {
         toast.error(error);
-      } else {
-        setProfile((p) => p ? { ...p, appMode: pendingMode } : p);
-        toast.success(`Switched to ${pendingMode === "ALLOWANCE" ? "Allowance" : "Invoice"} Mode.`);
-        router.refresh();
+        return;
       }
-      setPendingMode(null);
+      setProfile((p) => (p ? { ...p, features: { ...p.features, [key]: on } } : p));
+      toast.success(`${FEATURE_INFO[key].title} ${on ? "switched on" : "switched off"}.`);
+      router.refresh();
     });
   }
 
@@ -427,19 +389,11 @@ export default function SettingsPage() {
   }
 
   const sharingEnabled = profile?.is_sharing_enabled ?? false;
-  const appMode = profile?.appMode ?? "INVOICE";
+  const features = profile?.features ?? { budget: true, parentBilling: false, savings: true };
 
   return (
     <PageTransition className="min-h-screen bg-background pb-32">
       {/* Confirmation Modal */}
-      <ConfirmModeModal
-        open={!!pendingMode}
-        targetMode={pendingMode ?? "ALLOWANCE"}
-        onConfirm={confirmModeSwitch}
-        onCancel={() => setPendingMode(null)}
-        pending={modePending}
-      />
-
       {/* Header */}
       <div className="px-5 pt-14 pb-6">
         <div className="flex items-center gap-4 mb-2">
@@ -457,54 +411,44 @@ export default function SettingsPage() {
 
       <div className="px-5 space-y-6">
 
-        {/* ── App Mode Card ── */}
+        {/* ── Features ── */}
         <div className="rounded-[1.5rem] bg-white dark:bg-[#1a1a2e] border border-border/50 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-5 space-y-5">
           <div className="flex items-center gap-4">
             <div className="p-3 rounded-2xl bg-primary/10">
               <Layers className="h-6 w-6 text-primary" />
             </div>
             <div>
-              <p className="text-[15px] font-bold text-foreground">App Mode</p>
+              <p className="text-[15px] font-bold text-foreground">Features</p>
               <p className="text-[13px] font-medium text-muted-foreground mt-0.5">
-                Switch between Invoice and Allowance tracking
+                Switch parts of the app on or off. Nothing is deleted when you switch one off.
               </p>
             </div>
           </div>
 
-          {/* Mode toggle buttons */}
-          <div className="flex gap-3">
-            <button
-              id="mode-invoice"
-              onClick={() => handleModeSwitch("INVOICE")}
-              disabled={loading}
-              className={cn(
-                "flex-1 flex items-center justify-center gap-2 h-12 rounded-xl text-sm font-semibold border transition-all",
-                appMode === "INVOICE"
-                  ? "bg-primary text-white border-primary shadow-md shadow-primary/20"
-                  : "bg-white dark:bg-white/5 border-border/60 dark:border-white/10 text-muted-foreground hover:border-primary/40 hover:text-primary"
-              )}
-            >
-              <TrendingUp className="h-4 w-4" />
-              Invoice Mode
-            </button>
-            <button
-              id="mode-allowance"
-              onClick={() => handleModeSwitch("ALLOWANCE")}
-              disabled={loading}
-              className={cn(
-                "flex-1 flex items-center justify-center gap-2 h-12 rounded-xl text-sm font-semibold border transition-all",
-                appMode === "ALLOWANCE"
-                  ? "bg-primary text-white border-primary shadow-md shadow-primary/20"
-                  : "bg-white dark:bg-white/5 border-border/60 dark:border-white/10 text-muted-foreground hover:border-primary/40 hover:text-primary"
-              )}
-            >
-              <CalendarDays className="h-4 w-4" />
-              Allowance Mode
-            </button>
+          <div className="space-y-3">
+            {(Object.keys(FEATURE_INFO) as (keyof Features)[]).map((key) => (
+              <div key={key} className="flex items-center justify-between gap-4 rounded-2xl border border-border/40 dark:border-white/10 p-4">
+                <div>
+                  <Label htmlFor={`feature-${key}`} className="text-[14px] font-bold text-foreground">{FEATURE_INFO[key].title}</Label>
+                  <p className="text-[12px] text-muted-foreground mt-0.5">{FEATURE_INFO[key].description}</p>
+                </div>
+                <Switch
+                  id={`feature-${key}`}
+                  checked={features[key]}
+                  disabled={loading || featuresPending}
+                  onCheckedChange={(on) => toggleFeature(key, on)}
+                />
+              </div>
+            ))}
+            {features.budget && (
+              <Link href="/setup" className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-primary hover:underline">
+                Run the setup wizard again <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
           </div>
 
-          {/* Allowance settings (only shown in allowance mode) */}
-          {!loading && appMode === "ALLOWANCE" && (
+          {/* Budget settings (only when budgeting is on) */}
+          {!loading && features.budget && (
             <div className="space-y-5 border-t border-border/40 pt-5">
 
               {/* Payday */}
@@ -579,7 +523,8 @@ export default function SettingsPage() {
         {/* ── Accounts ── */}
         <AccountsSettings />
 
-        {/* ── Parental Sharing Card ── */}
+        {/* ── Parental Sharing Card ── (hidden with billing off, unless live links remain) */}
+        {(features.parentBilling || (sharingEnabled && links.length > 0)) && (<>
         <div className="rounded-[1.5rem] bg-white dark:bg-[#1a1a2e] border border-border/50 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-5 space-y-5">
           <div className="flex items-center gap-4">
             <div className="p-3 rounded-2xl bg-primary/10">
@@ -667,6 +612,7 @@ export default function SettingsPage() {
             <strong className="text-foreground">Invoiced</strong> status. Personal expenses are never visible.
           </p>
         </div>
+        </>)}
 
         {/* Theme Toggle */}
         <div className="rounded-[1.5rem] bg-white dark:bg-[#1a1a2e] border border-border/50 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-5">

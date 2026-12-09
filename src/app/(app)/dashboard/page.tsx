@@ -4,15 +4,16 @@ import { getUserTransactions, getAllowanceDashboardData, getUserProfile } from "
 import { BottomNav } from "@/frontend/components/bottom-nav";
 import { LazyMoneyFlowChart, LazySpendingCategoryChart } from "@/frontend/components/dashboard-charts";
 import { PageTransition } from "@/frontend/components/page-transition";
-import { AllowanceDashboard } from "@/frontend/components/allowance-dashboard";
+import { HomeDashboard } from "@/frontend/components/allowance-dashboard";
 import { syncSchedules } from "@/backend/actions/schedules";
 import {
   IS_MOCK_MODE,
   MOCK_PROFILE,
   MOCK_TRANSACTIONS,
   MOCK_CATEGORIES,
+  getMockHomeData,
 } from "@/backend/lib/mock-data";
-import type { Transaction } from "@/backend/lib/types/database.types";
+import type { AllowanceDashboardData, Features, Transaction } from "@/backend/lib/types/database.types";
 import { Calendar, Plus, ArrowUpRight, ArrowRight, Settings, FileText, ReceiptText } from "lucide-react";
 import { CategoryBadge } from "@/frontend/components/category-badge";
 import { CategoryIcon } from "@/frontend/components/category-icon";
@@ -77,52 +78,56 @@ function MobileSettingsLink() {
 
 export default async function DashboardPage() {
   let fullName: string | null;
-  let txns: Transaction[];
-  let appMode: "INVOICE" | "ALLOWANCE" = "INVOICE";
+  let txns: Transaction[] = [];
+  let features: Features;
+  let home: AllowanceDashboardData | null = null;
 
   if (IS_MOCK_MODE) {
     fullName = MOCK_PROFILE.full_name;
+    features = MOCK_PROFILE.features;
     txns = MOCK_TRANSACTIONS as Transaction[];
+    home = features.budget ? getMockHomeData() : null;
   } else {
     const session = await auth();
     if (!session?.user?.id) redirect("/login");
+    const profile = await getUserProfile();
+    if (!profile) redirect("/login");
+    features = profile.features;
+    fullName = session.user.name ?? null;
+
+    // First visit after switching to the budget core: run the setup wizard once.
+    if (features.budget && !profile.onboardedAt) redirect("/setup");
 
     // Create due scheduled payments first so they show up in the totals.
     await syncSchedules();
-    const [profile, fetchedTxns] = await Promise.all([
-      getUserProfile(),
-      getUserTransactions(),
-    ]);
-
-    appMode = profile?.appMode ?? "INVOICE";
-    txns = fetchedTxns;
-    fullName = session.user.name ?? null;
-
-    // Allowance mode: delegate to AllowanceDashboard
-    if (appMode === "ALLOWANCE") {
-      const allowanceData = await getAllowanceDashboardData();
-      if (!allowanceData) redirect("/login");
-      const firstName = fullName?.split(" ")[0] ?? "Student";
-
-      return (
-        <PageTransition className="min-h-screen bg-[#F4F5FB] dark:bg-[#0f0f14] pb-32 md:pb-12 text-foreground transition-colors duration-300">
-          <DashboardHeader firstName={firstName} fullName={fullName} subtitle="Your personal budget overview." />
-
-          {/* Controls Toolbar */}
-          <div className="flex items-center justify-end gap-3 px-4 sm:px-6 md:px-10 mb-5">
-            <Link href="/add" className="flex items-center gap-2 px-5 py-2.5 text-white rounded-full text-sm font-semibold transition-[opacity,transform,box-shadow] duration-150 shadow-[0_4px_12px_rgba(99,102,241,0.3)] hover:opacity-90 active:scale-[0.97] active:shadow-[0_2px_6px_rgba(99,102,241,0.2)]" style={{ backgroundColor: "#6366f1" }}>
-              <Plus className="w-4 h-4" />
-              <span>Add</span>
-            </Link>
-          </div>
-
-          <AllowanceDashboard data={allowanceData} />
-
-          <MobileSettingsLink />
-          <BottomNav className="lg:hidden" />
-        </PageTransition>
-      );
+    if (features.budget) {
+      home = await getAllowanceDashboardData();
+      if (!home) redirect("/login");
+    } else {
+      txns = await getUserTransactions();
     }
+  }
+
+  // ─── Budget dashboard (spec §7.2) ───────────────────────────
+  if (home) {
+    const firstName = fullName?.split(" ")[0] ?? "there";
+    return (
+      <PageTransition className="min-h-screen bg-[#F4F5FB] dark:bg-[#0f0f14] pb-32 md:pb-12 text-foreground transition-colors duration-300">
+        <DashboardHeader firstName={firstName} fullName={fullName} subtitle="Here's where this pay cycle stands." />
+
+        <div className="flex items-center justify-end gap-3 px-4 sm:px-6 md:px-10 mb-5">
+          <Link href="/add" className="flex items-center gap-2 px-5 py-2.5 text-white rounded-full text-sm font-semibold transition-[opacity,transform,box-shadow] duration-150 shadow-[0_4px_12px_rgba(99,102,241,0.3)] hover:opacity-90 active:scale-[0.97] active:shadow-[0_2px_6px_rgba(99,102,241,0.2)]" style={{ backgroundColor: "#6366f1" }}>
+            <Plus className="w-4 h-4" />
+            <span>Add</span>
+          </Link>
+        </div>
+
+        <HomeDashboard data={home} />
+
+        <MobileSettingsLink />
+        <BottomNav className="lg:hidden" />
+      </PageTransition>
+    );
   }
 
   // ─── INVOICE mode ────────────────────────────────────────────
@@ -130,7 +135,8 @@ export default async function DashboardPage() {
   const currentMonthTxns = txns.filter((t) => isSameMonth(parseISO(t.date || t.created_at), now));
 
   const totalSpend = currentMonthTxns.reduce((s, t) => s + t.amount, 0);
-  const pendingInvoicable = currentMonthTxns.filter((t) => t.is_invoicable && t.status !== "paid");
+  // Bug #5: only items not yet on a statement are "pending invoice".
+  const pendingInvoicable = currentMonthTxns.filter((t) => t.is_invoicable && t.status === "pending");
   const invoicableTotal = pendingInvoicable.reduce((s, t) => s + t.amount, 0);
   const personalTxns = currentMonthTxns.filter((t) => !t.is_invoicable);
   const personalTotal = personalTxns.reduce((s, t) => s + t.amount, 0);

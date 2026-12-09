@@ -31,10 +31,10 @@ const labelClass = "text-muted-foreground font-semibold uppercase text-xs tracki
  * Moves money without it counting as spending or income: into or out of a
  * savings pot, or between the user's own accounts (e.g. paying off a card).
  */
-export function TransferForm() {
+export function TransferForm({ allowPots = true }: { allowPots?: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [mode, setMode] = useState<Mode>("into_pot");
+  const [mode, setMode] = useState<Mode>(allowPots ? "into_pot" : "between_accounts");
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(todayISO());
   const [note, setNote] = useState("");
@@ -86,7 +86,7 @@ export function TransferForm() {
   return (
     <form onSubmit={submit} className="px-5 space-y-6">
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Transfer type">
-        {MODES.map((m) => (
+        {MODES.filter((m) => allowPots || m.value === "between_accounts").map((m) => (
           <button
             key={m.value}
             type="button"
