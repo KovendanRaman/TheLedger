@@ -32,7 +32,7 @@ export default function SignupPage() {
 
     setLoading(true);
 
-    const { error: regError } = await registerUser(fullName, email, password, appMode);
+    const { error: regError } = await registerUser(fullName, email, password, appMode === "INVOICE");
     if (regError) {
       setError(regError);
       setLoading(false);

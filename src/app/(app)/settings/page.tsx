@@ -479,7 +479,7 @@ export default function SettingsPage() {
                 </div>
                 <div className="flex items-center justify-between gap-3 mt-3">
                   <Label htmlFor="payday-adjust" className="text-[13px] font-medium text-foreground">
-                    If payday falls on a weekend, use the Friday before
+                    If payday falls on a weekend or public holiday, use the business day before
                   </Label>
                   <Switch
                     id="payday-adjust"

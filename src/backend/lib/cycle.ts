@@ -8,11 +8,13 @@
  * - A cycle runs from the payday of month N (inclusive) to the payday of
  *   month N+1 (exclusive).
  * - A payday beyond the month's length is clamped to its last day.
- * - With `prev_business_day`, a Saturday/Sunday payday moves back to Friday.
- *   (Public holidays are not handled yet.)
+ * - With `prev_business_day`, a payday on a weekend or SA public holiday moves
+ *   back to the previous business day (see holidays.ts).
  *
  * Internally a date is a UTC-midnight timestamp, used only for arithmetic.
  */
+
+import { isBusinessDay } from "./holidays";
 
 export type ISODate = string;
 export type PaydayAdjust = "none" | "prev_business_day";
@@ -115,9 +117,8 @@ export function paydayFor(year: number, month: number, settings: CycleSettings):
   let ms = Date.UTC(year, month - 1, day);
 
   if (settings.paydayAdjust === "prev_business_day") {
-    const weekday = new Date(ms).getUTCDay(); // 0 = Sun, 6 = Sat
-    if (weekday === 6) ms -= DAY_MS;
-    else if (weekday === 0) ms -= 2 * DAY_MS;
+    // Step back over weekends and South African public holidays.
+    while (!isBusinessDay(fromUTC(ms))) ms -= DAY_MS;
   }
   return fromUTC(ms);
 }

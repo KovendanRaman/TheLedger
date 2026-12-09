@@ -9,7 +9,7 @@ import type {
   Schedule,
   CycleView,
 } from "@/backend/lib/types/database.types";
-import { getCycleOffset, todayISO, type CycleSettings } from "@/backend/lib/cycle";
+import { addDays, daysLeft, getCycleOffset, todayISO, type CycleSettings } from "@/backend/lib/cycle";
 import { occurrenceDates } from "@/backend/lib/schedule";
 
 export const IS_MOCK_MODE =
@@ -493,8 +493,8 @@ export function getMockHomeData(): import("@/backend/lib/types/database.types").
     saved: 1500,
     variableSpend: 7926.23,
     cycleStart: cycle.start,
-    cycleEnd: cycle.end,
-    daysLeft: 17,
+    cycleEnd: addDays(cycle.end, -1),
+    daysLeft: daysLeft(today, MOCK_CYCLE),
     recentTxns: MOCK_TRANSACTIONS.slice(0, 5),
     upcoming: occurrences.filter((o) => o.status === "upcoming"),
     envelopes: budgets.envelopes
@@ -508,5 +508,43 @@ export function getMockHomeData(): import("@/backend/lib/types/database.types").
       goalPct: p.targetAmount ? Math.round((p.value / p.targetAmount) * 100) : null,
     })),
     billing: { pendingTotal: 1450, pendingCount: 4, openTotal: 1450, openCount: 3 },
+  };
+}
+
+// ─── Mock cycle analytics ─────────────────────────────────────
+
+export function getMockCycleAnalytics(period: 1 | 6 | 12 | "all"): import("@/backend/actions/analytics").CycleAnalytics {
+  const today = todayISO();
+  const count = period === "all" ? 9 : period;
+  const cycles = Array.from({ length: count }, (_, i) => {
+    const c = getCycleOffset(today, MOCK_CYCLE, i - (count - 1));
+    const current = i === count - 1;
+    const income = current ? 23810.55 : 23810.55 + (i % 3 === 0 ? 1200 : 0);
+    const fixed = 5169.99;
+    const variable = current ? 7926.23 : 9000 + ((i * 1370) % 4200);
+    const saved = 1500 + (i % 4) * 250;
+    return {
+      start: c.start, end: c.end, label: c.label, income, fixed, variable, saved,
+      left: income - fixed - variable - saved, savingsRate: saved / income, billable: 300 + (i % 3) * 200,
+    };
+  });
+  const sum = (k: "income" | "fixed" | "saved" | "variable") => cycles.reduce((s, c) => s + c[k], 0);
+  return {
+    today,
+    cycles,
+    totals: { income: sum("income"), fixed: sum("fixed"), saved: sum("saved"), variable: sum("variable"), savingsRate: sum("saved") / sum("income") },
+    categories: [
+      { id: "cat-2", name: "Groceries", color: "#10b981", amount: 2200 * count },
+      { id: "cat-3", name: "Fast Food", color: "#ef4444", amount: 950 * count },
+      { id: "cat-1", name: "Fuel", color: "#f59e0b", amount: 1300 * count },
+      { id: "cat-8", name: "Entertainment", color: "#f97316", amount: 400 * count },
+      { id: null, name: "Uncategorised", color: "#9ca3af", amount: 120 * count },
+    ].sort((a, b) => b.amount - a.amount),
+    budgets: [
+      { id: "cat-1", name: "Fuel", color: "#f59e0b", budget: 1200 * count, spent: 1300 * count },
+      { id: "cat-3", name: "Fast Food", color: "#ef4444", budget: 800 * count, spent: 760 * count },
+      { id: "cat-2", name: "Groceries", color: "#10b981", budget: 2500 * count, spent: 2200 * count },
+    ],
+    netWorth: cycles.map((c, i) => ({ date: c.end, pots: 30000 + i * 3100, withAccounts: 32500 + i * 3600 })),
   };
 }

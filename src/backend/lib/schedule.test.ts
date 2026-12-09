@@ -75,7 +75,7 @@ describe("annual", () => {
     const r = rule({ frequency: "annual", month: 12, dayOfMonth: null, onPayday: true });
     // 25 Dec 2027 is a Saturday → Fri 24 Dec
     expect(occurrenceDates(r, "2026-01-01", "2028-01-01", SALARY)).toEqual([
-      "2026-12-25",
+      "2026-12-24", // Christmas Day → Thu 24 Dec
       "2027-12-24",
     ]);
   });

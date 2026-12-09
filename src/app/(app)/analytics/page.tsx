@@ -25,6 +25,7 @@ import { TransactionListSkeleton, Shimmer } from "@/frontend/components/transact
 import { format, subDays, subMonths, startOfMonth, endOfMonth, parseISO, isAfter, isBefore, isSameMonth, differenceInDays } from "date-fns";
 import { DateRange } from "react-day-picker";
 import { useFeatures } from "@/frontend/components/app-mode-provider";
+import { CycleAnalytics } from "@/frontend/components/cycle-analytics";
 import { Calendar } from "@/frontend/components/ui/calendar";
 
 type Period = "month" | "year" | "all" | "custom";
@@ -145,7 +146,16 @@ function AnalyticsSkeleton({ appMode }: { appMode: "INVOICE" | "ALLOWANCE" }) {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
+/**
+ * With budgeting on, analytics work in pay cycles (spec §7.7). Otherwise the
+ * original calendar-month view is used.
+ */
 export default function AnalyticsPage() {
+  const { features } = useFeatures();
+  return features.budget ? <CycleAnalytics /> : <CalendarAnalytics />;
+}
+
+function CalendarAnalytics() {
   const { features } = useFeatures();
   // Phase 6 reworks analytics around pay cycles. Until then, users with parent
   // billing keep the billable/personal view; everyone else gets income vs spend.

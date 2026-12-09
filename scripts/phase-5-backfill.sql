@@ -1,3 +1,7 @@
+-- HISTORICAL: this script ran before Phase 6, which dropped the columns/tables
+-- it reads (app_mode, allowance_reset_day, recurring_expenses). Kept for the
+-- record; it can't be run against the current schema.
+--
 -- Phase 5 backfill (docs/SPEC-salary-mode.md §3).
 -- Run ONCE, right after `npm run db:push`.
 --

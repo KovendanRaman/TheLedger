@@ -29,9 +29,6 @@ export const transactionStatusEnum = pgEnum("transaction_status", [
 
 export const invoiceStatusEnum = pgEnum("invoice_status", ["open", "paid"]);
 
-/** @deprecated Replaced by feature flags in Phase 5 (spec §3). */
-export const appModeEnum = pgEnum("app_mode", ["INVOICE", "ALLOWANCE"]);
-
 export const paydayAdjustEnum = pgEnum("payday_adjust", ["none", "prev_business_day"]);
 
 export const accountTypeEnum = pgEnum("account_type", [
@@ -96,10 +93,6 @@ export const users = pgTable("users", {
   fullName: text("full_name"),
   isSharingEnabled: boolean("is_sharing_enabled").notNull().default(true),
   theme: text("theme").notNull().default("light"),
-  /** @deprecated No longer read; replaced by the feature_* columns. Drop in a later release. */
-  appMode: appModeEnum("app_mode").notNull().default("INVOICE"),
-  /** @deprecated Copied to payday_day in Phase 1; drop in a later phase. */
-  allowanceResetDay: integer("allowance_reset_day").notNull().default(1),
   paydayDay: integer("payday_day").notNull().default(25),
   paydayAdjust: paydayAdjustEnum("payday_adjust").notNull().default("prev_business_day"),
   // Feature switches (spec §3), replacing app_mode.
@@ -344,8 +337,6 @@ export const incomes = pgTable(
     source: text("source").notNull(),
     type: incomeTypeEnum("type").notNull().default("other"),
     status: incomeStatusEnum("status").notNull().default("received"),
-    /** @deprecated Allowance-mode flag; recurring income is now a schedule. */
-    isRecurring: boolean("is_recurring").notNull().default(false),
     accountId: uuid("account_id").references(() => accounts.id, { onDelete: "set null" }),
     scheduleId: uuid("schedule_id").references(() => schedules.id, { onDelete: "set null" }),
     /** Set when this income is the actual for a schedule occurrence. Unique: one each. */
@@ -501,23 +492,6 @@ export const accountTransfers = pgTable(
   },
   (t) => [index("account_transfers_user_date_idx").on(t.userId, t.date)]
 );
-
-// ─── Recurring Expenses (Debit Orders) ───────────────────────
-/**
- * @deprecated Copied into `schedules` (same ids) by scripts/phase-1-backfill.sql.
- * Kept so `db:push` doesn't drop it; remove once the backfill is confirmed.
- */
-export const recurringExpenses = pgTable("recurring_expenses", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  amount: money("amount").notNull(),
-  billingDate: integer("billing_date").notNull().default(1),
-  isActive: boolean("is_active").notNull().default(true),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
 
 // ─── Type helpers ─────────────────────────────────────────────
 export type User = typeof users.$inferSelect;
