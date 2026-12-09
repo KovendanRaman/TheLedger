@@ -383,3 +383,51 @@ export function getMockIncomeView() {
     ],
   };
 }
+
+// ─── Mock Budgets ─────────────────────────────────────────────
+
+/** Budgets for mock mode: a few envelopes with different statuses. */
+export function getMockBudgetView(): import("@/backend/actions/budgets").BudgetView {
+  const today = todayISO();
+  const plan: Record<string, { base: number; spent: number; carried?: number; override?: number }> = {
+    "cat-2": { base: 2500, spent: 1840.2 },
+    "cat-3": { base: 800, spent: 760, carried: 0 },
+    "cat-1": { base: 1200, spent: 1410 },
+    "cat-8": { base: 600, spent: 120, carried: 150, override: 400 },
+  };
+  const categories = MOCK_CATEGORIES.map((c, i) => ({ ...c, kind: "expense" as const, is_archived: false, sort_order: i }));
+  const cycles = [-1, 0, 1].map((n) => {
+    const c = getCycleOffset(today, MOCK_CYCLE, n);
+    const factor = n === 1 ? 0 : 1; // nothing spent next cycle yet
+    const envelopes = categories.map((cat) => {
+      const p = plan[cat.id];
+      const spent = (p?.spent ?? (cat.id === "cat-4" ? 340 : 0)) * factor;
+      const budget = p ? (p.override ?? p.base) + (p.carried ?? 0) : 0;
+      const pct = budget > 0 ? spent / budget : spent > 0 ? 2 : 0;
+      return {
+        category: cat,
+        budgetId: p ? `bud-${cat.id}` : null,
+        inCycle: !!p,
+        baseAmount: p?.base ?? null,
+        overrideAmount: p?.override ?? null,
+        rollover: p?.carried !== undefined,
+        budget,
+        carriedIn: p?.carried ?? 0,
+        spent,
+        left: budget - spent,
+        status: (pct > 1 ? "over" : pct >= 0.8 ? "warn" : "ok") as "ok" | "warn" | "over",
+      };
+    });
+    const budgeted = envelopes.reduce((s, e) => s + e.budget - e.carriedIn, 0);
+    return {
+      ...c,
+      envelopes,
+      uncategorisedSpent: 95 * factor,
+      plannedIncome: 23810.55,
+      committed: 5169.99,
+      budgeted,
+      unallocated: 23810.55 - 5169.99 - budgeted,
+    };
+  });
+  return { today, cycles, categories };
+}

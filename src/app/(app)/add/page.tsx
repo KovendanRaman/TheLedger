@@ -226,7 +226,7 @@ export default function AddTransactionPage() {
                 <SelectValue placeholder="Select a category" />
               </SelectTrigger>
               <SelectContent className="rounded-[1rem] shadow-xl border-border/50">
-                {categories.map((cat) => (
+                {categories.filter((cat) => !cat.is_archived && cat.kind !== "income").map((cat) => (
                   <SelectItem key={cat.id} value={cat.id} className="py-2.5">
                     <span className="flex items-center gap-3">
                       <span className="h-3 w-3 rounded-full shadow-sm" style={{ backgroundColor: cat.color }} />

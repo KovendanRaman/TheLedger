@@ -47,9 +47,13 @@ export interface UserProfile {
 
 export interface Category {
   id: string;
+  /** null = built-in (read-only). */
   user_id: string | null;
   name: string;
   color: string;
+  kind?: "expense" | "income";
+  is_archived?: boolean;
+  sort_order?: number;
   created_at: string;
 }
 

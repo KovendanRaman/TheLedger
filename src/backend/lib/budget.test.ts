@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
+  budgetStatus,
   computeCycleBudget,
+  effectiveBudgets,
+  unallocatedCents,
   deductionsTotalCents,
   payslipDifferenceCents,
   parsePayslipInput,
@@ -174,5 +177,105 @@ describe("parsePayslipInput", () => {
   it("rejects junk", () => {
     expect(() => parsePayslipInput({ gross: "abc" })).toThrow(/gross/);
     expect(() => parsePayslipInput({ deductions: { uif: "-5" } })).toThrow(/UIF/);
+  });
+});
+
+describe("plannedIncome", () => {
+  it("is received + expected income, leaving out expected bonuses", () => {
+    const b = computeCycleBudget(
+      inputs({
+        incomes: [
+          { cents: 100_000, status: "received", isWindfall: false },
+          { cents: 50_000, status: "expected", isWindfall: false },
+          { cents: 900_000, status: "expected", isWindfall: true },
+        ],
+        windfallSpendCents: [20_000],
+        occurrences: [{ cents: 2_000_000, direction: "in", status: "upcoming" }],
+      })
+    );
+    expect(b.plannedIncome).toBe(100_000 + 20_000 + 50_000 + 2_000_000);
+  });
+});
+
+describe("effectiveBudgets", () => {
+  const C = ["2026-10-23", "2026-11-25", "2026-12-25", "2027-01-25"]; // consecutive cycle starts
+
+  it("uses the base amount every cycle from the budget's first cycle", () => {
+    const r = effectiveBudgets(
+      { baseCents: 200_000, startCycle: C[1], rolloverFromCycle: null, overrides: {} },
+      C,
+      { [C[1]]: 50_000 }
+    );
+    expect(r[C[0]]).toBeUndefined();
+    expect(r[C[1]]).toEqual({ budget: 200_000, carriedIn: 0, spent: 50_000, left: 150_000 });
+    expect(r[C[2]].budget).toBe(200_000);
+  });
+
+  it("applies an override to one cycle only", () => {
+    const r = effectiveBudgets(
+      { baseCents: 200_000, startCycle: C[0], rolloverFromCycle: null, overrides: { [C[1]]: 350_000 } },
+      C,
+      {}
+    );
+    expect([r[C[0]].budget, r[C[1]].budget, r[C[2]].budget]).toEqual([200_000, 350_000, 200_000]);
+  });
+
+  it("rolls unspent money into the next cycle", () => {
+    const r = effectiveBudgets(
+      { baseCents: 200_000, startCycle: C[0], rolloverFromCycle: C[0], overrides: {} },
+      C,
+      { [C[0]]: 150_000, [C[1]]: 100_000 }
+    );
+    expect(r[C[1]]).toEqual({ budget: 250_000, carriedIn: 50_000, spent: 100_000, left: 150_000 });
+    expect(r[C[2]].carriedIn).toBe(150_000);
+    expect(r[C[2]].budget).toBe(350_000);
+  });
+
+  it("does not carry an overspend", () => {
+    const r = effectiveBudgets(
+      { baseCents: 200_000, startCycle: C[0], rolloverFromCycle: C[0], overrides: {} },
+      C,
+      { [C[0]]: 260_000 }
+    );
+    expect(r[C[0]].left).toBe(-60_000);
+    expect(r[C[1]]).toMatchObject({ budget: 200_000, carriedIn: 0 });
+  });
+
+  it("only carries from the cycle rollover was switched on", () => {
+    const r = effectiveBudgets(
+      { baseCents: 200_000, startCycle: C[0], rolloverFromCycle: C[2], overrides: {} },
+      C,
+      { [C[0]]: 0, [C[1]]: 0, [C[2]]: 50_000 }
+    );
+    expect(r[C[1]].carriedIn).toBe(0);
+    expect(r[C[2]].carriedIn).toBe(0);
+    expect(r[C[3]].carriedIn).toBe(150_000);
+  });
+
+  it("carries an override's leftover too", () => {
+    const r = effectiveBudgets(
+      { baseCents: 100_000, startCycle: C[0], rolloverFromCycle: C[0], overrides: { [C[0]]: 300_000 } },
+      C,
+      { [C[0]]: 100_000 }
+    );
+    expect(r[C[1]].budget).toBe(300_000); // 100k base + 200k carried
+  });
+});
+
+describe("budgetStatus", () => {
+  it("is ok below 80%, warn from 80% to 100%, over above 100%", () => {
+    expect(budgetStatus(79_999, 100_000)).toBe("ok");
+    expect(budgetStatus(80_000, 100_000)).toBe("warn");
+    expect(budgetStatus(100_000, 100_000)).toBe("warn");
+    expect(budgetStatus(100_001, 100_000)).toBe("over");
+    expect(budgetStatus(0, 0)).toBe("ok");
+    expect(budgetStatus(1, 0)).toBe("over");
+  });
+});
+
+describe("unallocatedCents", () => {
+  it("is planned income − committed − budgets", () => {
+    expect(unallocatedCents(2_500_000, 900_000, [300_000, 200_000])).toBe(1_100_000);
+    expect(unallocatedCents(1_000_000, 900_000, [300_000])).toBe(-200_000);
   });
 });

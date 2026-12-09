@@ -75,6 +75,8 @@ export const incomeTypeEnum = pgEnum("income_type", [
 
 export const incomeStatusEnum = pgEnum("income_status", ["expected", "received"]);
 
+export const categoryKindEnum = pgEnum("category_kind", ["expense", "income"]);
+
 /** Where part of a windfall went. "pot" joins in Phase 4. */
 export const allocationTargetEnum = pgEnum("allocation_target", ["spend", "aside"]);
 
@@ -132,9 +134,58 @@ export const categories = pgTable(
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     color: text("color").notNull().default("#6366f1"),
+    kind: categoryKindEnum("kind").notNull().default("expense"),
+    /** Hidden from pickers; kept on existing transactions. */
+    isArchived: boolean("is_archived").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("categories_user_id_idx").on(t.userId)]
+);
+
+// ─── Budgets (envelopes) ──────────────────────────────────────
+// A per-cycle amount for one category's variable spending (scheduled
+// payments are already committed and don't count against it).
+export const budgets = pgTable(
+  "budgets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => categories.id, { onDelete: "cascade" }),
+    amount: money("amount").notNull(),
+    /** First day the budget applies; its cycle is the first budgeted one. */
+    startDate: date("start_date").notNull(),
+    rollover: boolean("rollover").notNull().default(false),
+    /** When rollover was last switched on: carrying starts from that cycle. */
+    rolloverSince: date("rollover_since"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [unique("budgets_user_category").on(t.userId, t.categoryId)]
+);
+
+// A one-off amount for a single cycle (keyed by the cycle's start date).
+export const budgetOverrides = pgTable(
+  "budget_overrides",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    budgetId: uuid("budget_id")
+      .notNull()
+      .references(() => budgets.id, { onDelete: "cascade" }),
+    cycleStart: date("cycle_start").notNull(),
+    amount: money("amount").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("budget_overrides_budget_cycle").on(t.budgetId, t.cycleStart),
+    index("budget_overrides_user_idx").on(t.userId),
+  ]
 );
 
 // ─── Invoices ─────────────────────────────────────────────────
@@ -337,6 +388,8 @@ export const recurringExpenses = pgTable("recurring_expenses", {
 export type User = typeof users.$inferSelect;
 export type Account = typeof accounts.$inferSelect;
 export type Category = typeof categories.$inferSelect;
+export type Budget = typeof budgets.$inferSelect;
+export type BudgetOverride = typeof budgetOverrides.$inferSelect;
 export type Invoice = typeof invoices.$inferSelect;
 export type Schedule = typeof schedules.$inferSelect;
 export type ScheduleOccurrence = typeof scheduleOccurrences.$inferSelect;

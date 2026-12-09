@@ -648,7 +648,9 @@ function ScheduleForm({
             <span className={labelClass}>Category</span>
             <select className={inputClass} value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
               <option value="">None</option>
-              {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {categories
+                .filter((c) => (!c.is_archived && c.kind !== "income") || c.id === initial?.category_id)
+                .map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </label>
           <label className="space-y-1">

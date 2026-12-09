@@ -19,6 +19,7 @@ import {
   PinOff,
   CalendarClock,
   Wallet,
+  Target,
 } from "lucide-react";
 
 export function Sidebar() {
@@ -42,6 +43,7 @@ export function Sidebar() {
     { href: "/expenses", icon: ArrowLeftRight, label: "Transactions" },
     { href: "/schedule", icon: CalendarClock, label: "Schedule" },
     { href: "/income", icon: Wallet, label: "Income" },
+    { href: "/budgets", icon: Target, label: "Budgets" },
     { href: "/invoices", icon: FileText, label: "Statements" },
     { href: "/analytics", icon: PieChart, label: "Analytics" },
     { href: "/settings", icon: Settings, label: "Settings" },

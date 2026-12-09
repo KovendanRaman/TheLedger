@@ -25,12 +25,11 @@ import type {
   Occurrence,
 } from "@/backend/lib/types/database.types";
 import { addDays, daysLeft, getCycle, todayISO } from "@/backend/lib/cycle";
-import { sumCents, toCents } from "@/backend/lib/money";
-import { computeCycleBudget } from "@/backend/lib/budget";
+import { toCents } from "@/backend/lib/money";
+import { loadCycleBudget } from "@/backend/lib/server/cycle-budget";
 import {
   ensureOccurrences,
   getCycleSettings,
-  getOccurrencesBetween,
   type OccurrenceRow,
 } from "@/backend/lib/server/occurrences";
 
@@ -227,13 +226,18 @@ export async function getCategories(): Promise<Category[]> {
     .where(
       userId ? or(isNull(categories.userId), eq(categories.userId, userId)) : isNull(categories.userId)
     )
-    .orderBy(categories.name);
+    .orderBy(categories.sortOrder, categories.name);
 
+  // Archived categories are included (old transactions still show them);
+  // pickers filter them out with `is_archived`.
   return rows.map((c) => ({
     id: c.id,
     user_id: c.userId,
     name: c.name,
     color: c.color,
+    kind: c.kind,
+    is_archived: c.isArchived,
+    sort_order: c.sortOrder,
     created_at: c.createdAt.toISOString(),
   }));
 }
@@ -307,74 +311,29 @@ export async function getAllowanceDashboardData(): Promise<AllowanceDashboardDat
   const cycle = getCycle(today, settings);
   const left = daysLeft(today, settings);
 
-  const [incomeRows, spendAllocations, occurrenceRows, variableRows, recentRows, bonusTotals] =
-    await Promise.all([
-      db
-        .select({ amount: incomes.netAmount, status: incomes.status, type: incomes.type })
-        .from(incomes)
-        .where(
-          and(eq(incomes.userId, userId), gte(incomes.date, cycle.start), lt(incomes.date, cycle.end))
-        ),
-      db
-        .select({ amount: incomeAllocations.amount })
-        .from(incomeAllocations)
-        .where(
-          and(
-            eq(incomeAllocations.userId, userId),
-            eq(incomeAllocations.target, "spend"),
-            gte(incomeAllocations.date, cycle.start),
-            lt(incomeAllocations.date, cycle.end)
-          )
-        ),
-      getOccurrencesBetween(userId, cycle.start, cycle.end),
-      db
-        .select({ amount: transactions.amount })
-        .from(transactions)
-        .where(
-          and(
-            eq(transactions.userId, userId),
-            isNull(transactions.occurrenceId),
-            gte(transactions.date, cycle.start),
-            lt(transactions.date, cycle.end)
-          )
-        ),
-      txnQuery()
-        .where(
-          and(
-            eq(transactions.userId, userId),
-            gte(transactions.date, cycle.start),
-            lt(transactions.date, cycle.end)
-          )
+  const [{ budget, occurrences: occurrenceRows }, recentRows, bonusTotals] = await Promise.all([
+    loadCycleBudget(userId, cycle, left),
+    txnQuery()
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          gte(transactions.date, cycle.start),
+          lt(transactions.date, cycle.end)
         )
-        .orderBy(desc(transactions.date), desc(transactions.createdAt))
-        .limit(50),
-      // All received bonuses vs everything allocated from them (any cycle).
-      db
-        .select({
-          total: sql<string>`coalesce(sum(${incomes.netAmount}), 0)`,
-          allocated: sql<string>`coalesce((select sum(${incomeAllocations.amount}) from ${incomeAllocations} where ${incomeAllocations.userId} = ${userId}), 0)`,
-        })
-        .from(incomes)
-        .where(
-          and(eq(incomes.userId, userId), eq(incomes.type, "bonus"), eq(incomes.status, "received"))
-        ),
-    ]);
-
-  const budget = computeCycleBudget({
-    incomes: incomeRows.map((i) => ({
-      cents: toCents(i.amount),
-      status: i.status,
-      isWindfall: i.type === "bonus",
-    })),
-    windfallSpendCents: spendAllocations.map((a) => toCents(a.amount)),
-    occurrences: occurrenceRows.map((o) => ({
-      cents: toCents(o.status === "done" ? (o.actualAmount ?? o.expectedAmount) : o.expectedAmount),
-      direction: o.direction,
-      status: o.status,
-    })),
-    variableSpendCents: sumCents(variableRows.map((r) => r.amount)),
-    daysLeft: left,
-  });
+      )
+      .orderBy(desc(transactions.date), desc(transactions.createdAt))
+      .limit(50),
+    // All received bonuses vs everything allocated from them (any cycle).
+    db
+      .select({
+        total: sql<string>`coalesce(sum(${incomes.netAmount}), 0)`,
+        allocated: sql<string>`coalesce((select sum(${incomeAllocations.amount}) from ${incomeAllocations} where ${incomeAllocations.userId} = ${userId}), 0)`,
+      })
+      .from(incomes)
+      .where(
+        and(eq(incomes.userId, userId), eq(incomes.type, "bonus"), eq(incomes.status, "received"))
+      ),
+  ]);
 
   const unallocatedCents = Math.max(
     0,

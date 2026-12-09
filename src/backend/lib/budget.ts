@@ -31,6 +31,8 @@ export interface BudgetInputs {
 export interface CycleBudget {
   incomeReceived: Cents;
   incomeExpected: Cents;
+  /** Received + expected, excluding expected bonuses: what the cycle's plan can be built on. */
+  plannedIncome: Cents;
   committedOut: Cents;
   committedSave: Cents;
   variableSpend: Cents;
@@ -41,9 +43,12 @@ export interface CycleBudget {
 export function computeCycleBudget(input: BudgetInputs): CycleBudget {
   let incomeReceived = 0;
   let incomeExpected = 0;
+  let expectedWindfall = 0;
   for (const i of input.incomes) {
-    if (i.status === "expected") incomeExpected += i.cents;
-    else if (!i.isWindfall) incomeReceived += i.cents;
+    if (i.status === "expected") {
+      incomeExpected += i.cents;
+      if (i.isWindfall) expectedWindfall += i.cents;
+    } else if (!i.isWindfall) incomeReceived += i.cents;
   }
   for (const c of input.windfallSpendCents) incomeReceived += c;
 
@@ -60,7 +65,18 @@ export function computeCycleBudget(input: BudgetInputs): CycleBudget {
   const safeToSpend = incomeReceived - committedOut - committedSave - variableSpend;
   const perDay = safeToSpend > 0 ? Math.floor(safeToSpend / Math.max(1, input.daysLeft)) : 0;
 
-  return { incomeReceived, incomeExpected, committedOut, committedSave, variableSpend, safeToSpend, perDay };
+  const plannedIncome = incomeReceived + incomeExpected - expectedWindfall;
+
+  return {
+    incomeReceived,
+    incomeExpected,
+    plannedIncome,
+    committedOut,
+    committedSave,
+    variableSpend,
+    safeToSpend,
+    perDay,
+  };
 }
 
 // ─── Windfalls ────────────────────────────────────────────────
@@ -147,4 +163,73 @@ export function parsePayslipInput(input: PayslipInput | null | undefined): {
     grossAmount: gross === null ? null : gross.toFixed(2),
     deductions: Object.keys(deductions).length > 0 ? deductions : null,
   };
+}
+
+// ─── Category budgets (envelopes) ─────────────────────────────
+
+export interface BudgetPlan {
+  /** Default amount per cycle. */
+  baseCents: Cents;
+  /** Start date of the first cycle the budget exists in. */
+  startCycle: string;
+  /** Start date of the cycle rollover was switched on in, or null when off. */
+  rolloverFromCycle: string | null;
+  /** One-off amounts keyed by cycle start date. */
+  overrides: Record<string, Cents>;
+}
+
+export interface EnvelopeCycle {
+  /** Effective budget: override or base, plus anything carried in. */
+  budget: Cents;
+  carriedIn: Cents;
+  spent: Cents;
+  /** budget − spent (negative when overspent). */
+  left: Cents;
+}
+
+/**
+ * Effective budget per cycle. `cycleStarts` must be consecutive and ascending.
+ * With rollover on, a cycle's unspent amount (never an overspend) carries into
+ * the next cycle, starting with the cycle rollover was switched on in.
+ */
+export function effectiveBudgets(
+  plan: BudgetPlan,
+  cycleStarts: string[],
+  spentByCycle: Record<string, Cents>
+): Record<string, EnvelopeCycle> {
+  const out: Record<string, EnvelopeCycle> = {};
+  let prev: { start: string; left: Cents } | null = null;
+
+  for (const start of cycleStarts) {
+    if (start < plan.startCycle) continue;
+    const base = plan.overrides[start] ?? plan.baseCents;
+    const carriedIn: Cents =
+      prev && plan.rolloverFromCycle !== null && prev.start >= plan.rolloverFromCycle
+        ? Math.max(0, prev.left)
+        : 0;
+    const spent = spentByCycle[start] ?? 0;
+    const budget: Cents = base + carriedIn;
+    out[start] = { budget, carriedIn, spent, left: budget - spent };
+    prev = { start, left: budget - spent };
+  }
+  return out;
+}
+
+export type BudgetStatus = "ok" | "warn" | "over";
+
+/** ok below 80% spent, warn from 80% to 100%, over above 100% (spec §6). */
+export function budgetStatus(spentCents: Cents, budgetCents: Cents): BudgetStatus {
+  if (budgetCents <= 0) return spentCents > 0 ? "over" : "ok";
+  if (spentCents > budgetCents) return "over";
+  if (spentCents * 100 >= budgetCents * 80) return "warn";
+  return "ok";
+}
+
+/** Zero-based check: planned income − committed − Σ budgets ("not yet given a job"). */
+export function unallocatedCents(
+  plannedIncomeCents: Cents,
+  committedCents: Cents,
+  budgetCents: Cents[]
+): Cents {
+  return plannedIncomeCents - committedCents - budgetCents.reduce((s, b) => s + b, 0);
 }
