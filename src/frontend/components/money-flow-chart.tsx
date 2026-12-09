@@ -3,6 +3,8 @@
 import { useMemo } from "react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
 import type { Transaction } from "@/backend/lib/types/database.types";
+import type { LegendPayload } from "recharts";
+import type { ChartTooltipProps } from "@/frontend/components/chart-tooltip-types";
 import { format, subDays, parseISO } from "date-fns";
 
 export function MoneyFlowChart({ transactions }: { transactions: Transaction[] }) {
@@ -45,17 +47,17 @@ export function MoneyFlowChart({ transactions }: { transactions: Transaction[] }
   }, [transactions]);
 
   // Custom styled tooltip
-  const CustomTooltip = ({ active, payload, label }: any) => {
+  const CustomTooltip = ({ active, payload, label }: ChartTooltipProps) => {
     if (active && payload && payload.length) {
       return (
         <div className="bg-white dark:bg-[#1a1a2e] px-4 py-3 rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.08)] border border-border/40 dark:border-white/10">
           <p className="text-sm font-semibold text-muted-foreground mb-2">{label}</p>
-          {payload.map((entry: any, index: number) => (
+          {payload.map((entry, index) => (
             <div key={index} className="flex items-center gap-3 mb-1 last:mb-0">
               <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
               <span className="text-sm text-foreground flex-1 pr-6">{entry.name}</span>
               <span className="text-sm font-bold text-foreground font-mono">
-                R{entry.value.toLocaleString("en-ZA")}
+                R{(entry.value ?? 0).toLocaleString("en-ZA")}
               </span>
             </div>
           ))}
@@ -65,11 +67,11 @@ export function MoneyFlowChart({ transactions }: { transactions: Transaction[] }
     return null;
   };
 
-  const renderLegend = (props: any) => {
-    const { payload } = props;
+  const renderLegend = (props: { payload?: readonly LegendPayload[] }) => {
+    const { payload = [] } = props;
     return (
       <div className="flex justify-center gap-6 mt-2">
-        {payload.map((entry: any, index: number) => (
+        {payload.map((entry, index) => (
           <div key={`item-${index}`} className="flex items-center gap-2">
             <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
             <span className="text-xs font-semibold text-muted-foreground">{entry.value}</span>

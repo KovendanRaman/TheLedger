@@ -1,34 +1,56 @@
 "use client";
 
 import React, { createContext, useContext } from "react";
-import type { AppMode } from "@/backend/lib/types/database.types";
+import { usePathname } from "next/navigation";
+import Link from "next/link";
+import type { Features, PaydayAdjust } from "@/backend/lib/types/database.types";
+import { routeAllowed } from "@/backend/lib/features";
 
-interface AppModeContextValue {
-  appMode: AppMode;
-  allowanceResetDay: number;
+interface FeaturesContextValue {
+  features: Features;
+  paydayDay: number;
+  paydayAdjust: PaydayAdjust;
 }
 
-const AppModeContext = createContext<AppModeContextValue>({
-  appMode: "INVOICE",
-  allowanceResetDay: 1,
-});
+const DEFAULT: FeaturesContextValue = {
+  features: { budget: true, parentBilling: false, savings: true },
+  paydayDay: 25,
+  paydayAdjust: "prev_business_day",
+};
 
-export function AppModeProvider({
-  appMode,
-  allowanceResetDay,
+const FeaturesContext = createContext<FeaturesContextValue>(DEFAULT);
+
+export function FeaturesProvider({
+  features,
+  paydayDay,
+  paydayAdjust,
   children,
-}: {
-  appMode: AppMode;
-  allowanceResetDay: number;
-  children: React.ReactNode;
-}) {
+}: FeaturesContextValue & { children: React.ReactNode }) {
   return (
-    <AppModeContext.Provider value={{ appMode, allowanceResetDay }}>
+    <FeaturesContext.Provider value={{ features, paydayDay, paydayAdjust }}>
       {children}
-    </AppModeContext.Provider>
+    </FeaturesContext.Provider>
   );
 }
 
-export function useAppMode(): AppModeContextValue {
-  return useContext(AppModeContext);
+export function useFeatures(): FeaturesContextValue {
+  return useContext(FeaturesContext);
+}
+
+/** Shows a short notice instead of a page whose feature is switched off. */
+export function FeatureGate({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const { features } = useFeatures();
+  if (routeAllowed(pathname, features)) return <>{children}</>;
+  return (
+    <div className="min-h-[60vh] flex items-center justify-center px-6">
+      <div className="max-w-sm text-center space-y-3">
+        <p className="text-[18px] font-bold">This section is switched off</p>
+        <p className="text-[14px] text-muted-foreground">You can turn it back on under Features in Settings.</p>
+        <Link href="/settings" className="inline-flex h-10 items-center px-5 rounded-full gradient-primary text-white text-[14px] font-semibold">
+          Open Settings
+        </Link>
+      </div>
+    </div>
+  );
 }

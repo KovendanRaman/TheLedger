@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import type { Transaction } from "@/backend/lib/types/database.types";
+import type { ChartTooltipProps } from "@/frontend/components/chart-tooltip-types";
 
 export function SpendingCategoryChart({ transactions }: { transactions: Transaction[] }) {
   const data = useMemo(() => {
@@ -27,9 +28,9 @@ export function SpendingCategoryChart({ transactions }: { transactions: Transact
 
   const totalAmount = data.reduce((sum, item) => sum + item.value, 0);
 
-  const CustomTooltip = ({ active, payload }: any) => {
+  const CustomTooltip = ({ active, payload }: ChartTooltipProps) => {
     if (active && payload && payload.length) {
-      const { name, value, color } = payload[0].payload;
+      const { name, value = 0, color } = payload[0].payload ?? {};
       return (
         <div className="bg-white dark:bg-[#1a1a2e] px-3 py-2 rounded-xl shadow-lg border border-border/50 dark:border-white/10 text-center">
           <p className="text-xs font-semibold text-muted-foreground mb-1">{name}</p>

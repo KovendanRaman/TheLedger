@@ -14,7 +14,7 @@ import {
   MOCK_TRANSACTIONS,
   getMockTxnCountByInvoice,
 } from "@/backend/lib/mock-data";
-import type { Invoice, InvoiceStatus, TransactionStatus } from "@/backend/lib/types/database.types";
+import type { Invoice, TransactionStatus } from "@/backend/lib/types/database.types";
 import { Loader2, FileText, Plus } from "lucide-react";
 
 type TxnMini = {
@@ -29,7 +29,7 @@ export default function InvoicesPage() {
   const [txnCounts, setTxnCounts] = useState<Record<string, number>>({});
   const [hasPendingInvoicable, setHasPendingInvoicable] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [isPending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
 
   async function loadData() {
     setLoading(true);

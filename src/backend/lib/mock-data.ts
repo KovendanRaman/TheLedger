@@ -5,7 +5,12 @@ import type {
   UserProfile,
   ParentalLink,
   ParentalViewRow,
+  Account,
+  Schedule,
+  CycleView,
 } from "@/backend/lib/types/database.types";
+import { getCycleOffset, todayISO, type CycleSettings } from "@/backend/lib/cycle";
+import { occurrenceDates } from "@/backend/lib/schedule";
 
 export const IS_MOCK_MODE =
   process.env.NEXT_PUBLIC_USE_MOCK_DATA === "true";
@@ -17,8 +22,11 @@ export const MOCK_PROFILE: UserProfile = {
   full_name: "Thabo Dlamini",
   is_sharing_enabled: true,
   theme: "light",
-  appMode: "INVOICE",
-  allowanceResetDay: 1,
+  // Mock mode shows everything, including parent billing.
+  features: { budget: true, parentBilling: true, savings: true },
+  onboardedAt: "2026-01-01T00:00:00.000Z",
+  paydayDay: 25,
+  paydayAdjust: "prev_business_day",
 };
 
 // ─── Mock Categories ─────────────────────────────────────────
@@ -65,6 +73,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "invoiced",
     invoice_id: "inv-001",
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-08",
     created_at: "2026-03-08T11:00:00Z",
     categories: { name: "Groceries", color: "#10b981" },
@@ -78,6 +88,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "invoiced",
     invoice_id: "inv-001",
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-07",
     created_at: "2026-03-07T08:30:00Z",
     categories: { name: "Transport", color: "#3b82f6" },
@@ -91,6 +103,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "invoiced",
     invoice_id: "inv-001",
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-05",
     created_at: "2026-03-05T10:00:00Z",
     categories: { name: "Stationery", color: "#8b5cf6" },
@@ -104,6 +118,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: false,
     status: "pending",
     invoice_id: null,
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-10",
     created_at: "2026-03-10T19:45:00Z",
     categories: { name: "Fast Food", color: "#ef4444" },
@@ -117,6 +133,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "pending",
     invoice_id: null,
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-09",
     created_at: "2026-03-09T07:00:00Z",
     categories: { name: "Accommodation", color: "#14b8a6" },
@@ -130,6 +148,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "pending",
     invoice_id: null,
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-09",
     created_at: "2026-03-09T16:20:00Z",
     categories: { name: "Fuel", color: "#f59e0b" },
@@ -143,6 +163,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: false,
     status: "pending",
     invoice_id: null,
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-11",
     created_at: "2026-03-11T08:10:00Z",
     categories: { name: "Entertainment", color: "#f97316" },
@@ -157,6 +179,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "paid",
     invoice_id: "inv-002",
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-02-20",
     created_at: "2026-02-20T12:00:00Z",
     categories: { name: "Groceries", color: "#10b981" },
@@ -170,6 +194,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "paid",
     invoice_id: "inv-002",
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-02-15",
     created_at: "2026-02-15T14:00:00Z",
     categories: { name: "Clothing", color: "#ec4899" },
@@ -188,6 +214,8 @@ export const MOCK_PARENTAL_ROWS: ParentalViewRow[] = MOCK_TRANSACTIONS
     status: t.status,
     date: t.date,
     invoice_id: t.invoice_id,
+    account_id: "acc-001",
+    occurrence_id: null,
     month_label: "March 2026",
   }));
 
@@ -230,3 +258,255 @@ export const MOCK_PARENTAL_LINKS: ParentalLink[] = [
     created_at: "2026-01-02T00:00:00Z",
   },
 ];
+
+// ─── Mock Accounts ────────────────────────────────────────────
+export const MOCK_ACCOUNTS: Account[] = [
+  {
+    id: "acc-001",
+    name: "Current account",
+    type: "current",
+    opening_balance: 3000,
+    credit_limit: null,
+    is_default: true,
+    is_archived: false,
+    balance: 1840.5,
+  },
+  {
+    id: "acc-002",
+    name: "Credit card",
+    type: "credit_card",
+    opening_balance: 0,
+    credit_limit: 10000,
+    is_default: false,
+    is_archived: false,
+    balance: -1250,
+  },
+];
+
+// ─── Mock Schedules ───────────────────────────────────────────
+const MOCK_CYCLE: CycleSettings = { paydayDay: 25, paydayAdjust: "prev_business_day" };
+
+export const MOCK_SCHEDULES: Schedule[] = [
+  {
+    id: "sch-001", name: "Rent", amount: 4500, direction: "out", kind: "debit_order",
+    frequency: "monthly", day_of_month: 1, on_payday: false, month: null, weekday: null,
+    start_date: "2026-01-01", end_date: null, is_active: true, category_id: "cat-7",
+    account_id: "acc-001", pot_id: null, to_account_id: null, auto_confirm: true, amount_is_estimate: false,
+  },
+  {
+    id: "sch-002", name: "Spotify", amount: 69.99, direction: "out", kind: "subscription",
+    frequency: "monthly", day_of_month: 10, on_payday: false, month: null, weekday: null,
+    start_date: "2026-01-01", end_date: null, is_active: true, category_id: "cat-8",
+    account_id: "acc-002", pot_id: null, to_account_id: null, auto_confirm: true, amount_is_estimate: false,
+  },
+  {
+    id: "sch-003", name: "Electricity", amount: 600, direction: "out", kind: "debit_order",
+    frequency: "monthly", day_of_month: 15, on_payday: false, month: null, weekday: null,
+    start_date: "2026-01-01", end_date: null, is_active: true, category_id: "cat-9",
+    account_id: "acc-001", pot_id: null, to_account_id: null, auto_confirm: false, amount_is_estimate: true,
+  },
+];
+
+/** Previous, current and next cycles with occurrences, for mock mode. */
+export function getMockScheduleView(): { today: string; cycles: CycleView[]; schedules: Schedule[] } {
+  const today = todayISO();
+  const cycles = [-1, 0, 1].map((n) => {
+    const c = getCycleOffset(today, MOCK_CYCLE, n);
+    const occurrences = MOCK_SCHEDULES.flatMap((s) =>
+      occurrenceDates(
+        {
+          frequency: s.frequency, dayOfMonth: s.day_of_month, onPayday: s.on_payday,
+          month: s.month, weekday: s.weekday, startDate: s.start_date, endDate: s.end_date,
+        },
+        c.start,
+        c.end,
+        MOCK_CYCLE
+      ).map((d) => {
+        const past = d <= today;
+        const status = past && s.auto_confirm ? ("done" as const) : ("upcoming" as const);
+        return {
+          id: `${s.id}-${d}`, schedule_id: s.id, name: s.name, kind: s.kind, direction: s.direction,
+          scheduled_date: d, due_date: d, expected_amount: s.amount,
+          actual_amount: status === "done" ? s.amount : null, status, is_override: false,
+          auto_confirm: s.auto_confirm, amount_is_estimate: s.amount_is_estimate,
+          transaction_id: null,
+          income_id: null,
+          categories: MOCK_CATEGORIES.find((cat) => cat.id === s.category_id) ?? null,
+        };
+      })
+    ).sort((a, b) => a.due_date.localeCompare(b.due_date));
+    return { ...c, occurrences };
+  });
+  return { today, cycles, schedules: MOCK_SCHEDULES };
+}
+
+// ─── Mock Income ──────────────────────────────────────────────
+
+/** A small income history for mock mode: salary each cycle and one bonus. */
+export function getMockIncomeView() {
+  const today = todayISO();
+  const ranges = [1, 0, -1, -2].map((n) => getCycleOffset(today, MOCK_CYCLE, n));
+  const salary = (start: string, i: number) => ({
+    id: `inc-sal-${i}`, user_id: "mock-user-001", amount: 23810.55, gross_amount: 30000,
+    deductions: { paye: 4512.33, uif: 177.12, retirement: 1500 }, source: "Salary – Acme Ltd",
+    type: "salary" as const, status: "received" as const, account_id: "acc-001",
+    schedule_id: "sch-sal", occurrence_id: `occ-sal-${i}`, date: start, created_at: start,
+  });
+  const bonus = {
+    id: "inc-bonus", user_id: "mock-user-001", amount: 15000, gross_amount: null, deductions: null,
+    source: "Year-end bonus", type: "bonus" as const, status: "received" as const, account_id: "acc-001",
+    schedule_id: null, occurrence_id: null, date: ranges[1].start, created_at: ranges[1].start,
+  };
+  const cycles = ranges.map((c, i) => {
+    const incomes = i === 0 ? [] : i === 1 ? [salary(c.start, i), bonus] : [salary(c.start, i)];
+    const expected =
+      i === 0
+        ? [{
+            id: "occ-next", schedule_id: "sch-sal", name: "Salary – Acme Ltd", kind: "salary" as const,
+            direction: "in" as const, scheduled_date: c.start, due_date: c.start, expected_amount: 23810.55,
+            actual_amount: null, status: "upcoming" as const, is_override: false, auto_confirm: false,
+            amount_is_estimate: false, transaction_id: null, income_id: null, categories: null,
+          }]
+        : [];
+    const receivedTotal = incomes.reduce((s, x) => s + x.amount, 0);
+    const expectedTotal = expected.reduce((s, x) => s + x.expected_amount, 0);
+    return { ...c, incomes, expected, receivedTotal, expectedTotal };
+  });
+  return {
+    today,
+    cycles,
+    windfalls: [
+      {
+        income: bonus,
+        allocations: [{ id: "alloc-1", target: "aside" as const, amount: 5000, date: ranges[1].start }],
+        allocated: 5000,
+        remaining: 10000,
+      },
+    ],
+  };
+}
+
+// ─── Mock Budgets ─────────────────────────────────────────────
+
+/** Budgets for mock mode: a few envelopes with different statuses. */
+export function getMockBudgetView(): import("@/backend/actions/budgets").BudgetView {
+  const today = todayISO();
+  const plan: Record<string, { base: number; spent: number; carried?: number; override?: number }> = {
+    "cat-2": { base: 2500, spent: 1840.2 },
+    "cat-3": { base: 800, spent: 760, carried: 0 },
+    "cat-1": { base: 1200, spent: 1410 },
+    "cat-8": { base: 600, spent: 120, carried: 150, override: 400 },
+  };
+  const categories = MOCK_CATEGORIES.map((c, i) => ({ ...c, kind: "expense" as const, is_archived: false, sort_order: i }));
+  const cycles = [-1, 0, 1].map((n) => {
+    const c = getCycleOffset(today, MOCK_CYCLE, n);
+    const factor = n === 1 ? 0 : 1; // nothing spent next cycle yet
+    const envelopes = categories.map((cat) => {
+      const p = plan[cat.id];
+      const spent = (p?.spent ?? (cat.id === "cat-4" ? 340 : 0)) * factor;
+      const budget = p ? (p.override ?? p.base) + (p.carried ?? 0) : 0;
+      const pct = budget > 0 ? spent / budget : spent > 0 ? 2 : 0;
+      return {
+        category: cat,
+        budgetId: p ? `bud-${cat.id}` : null,
+        inCycle: !!p,
+        baseAmount: p?.base ?? null,
+        overrideAmount: p?.override ?? null,
+        rollover: p?.carried !== undefined,
+        budget,
+        carriedIn: p?.carried ?? 0,
+        spent,
+        left: budget - spent,
+        status: (pct > 1 ? "over" : pct >= 0.8 ? "warn" : "ok") as "ok" | "warn" | "over",
+      };
+    });
+    const budgeted = envelopes.reduce((s, e) => s + e.budget - e.carriedIn, 0);
+    return {
+      ...c,
+      envelopes,
+      uncategorisedSpent: 95 * factor,
+      plannedIncome: 23810.55,
+      committed: 5169.99,
+      budgeted,
+      unallocated: 23810.55 - 5169.99 - budgeted,
+    };
+  });
+  return { today, cycles, categories };
+}
+
+// ─── Mock Pots ────────────────────────────────────────────────
+
+export const MOCK_POT_OPTIONS = [
+  { id: "pot-emergency", name: "Emergency fund", type: "emergency" as const },
+  { id: "pot-tfsa", name: "TFSA – EasyEquities", type: "tfsa" as const },
+];
+
+/** Two pots for mock mode: an emergency fund with a goal and a TFSA near its cap. */
+export function getMockPotsView(): import("@/backend/actions/pots").PotsView {
+  const today = todayISO();
+  const ty = { start: `${today.slice(0, 4)}-03-01`, end: `${Number(today.slice(0, 4)) + 1}-03-01`, label: "2026/27" };
+  return {
+    today,
+    taxYear: ty,
+    totalValue: 18500 + 41250,
+    pots: [
+      {
+        id: "pot-emergency", name: "Emergency fund", type: "emergency", targetAmount: 30000,
+        targetDate: `${Number(today.slice(0, 4)) + 1}-06-30`, openingBalance: 10000, annualCap: null,
+        isArchived: false, value: 18500, book: 18500, netContributions: 8500, growth: 0, valuedOn: null,
+        taxYearContributions: 9000, capStatus: null,
+        goal: { status: "needed", remaining: 11500, months: 7, perMonth: 1642.86 },
+        movements: [
+          { id: "m1", amount: 1500, date: today, note: "Monthly saving", accountId: "acc-001", source: "schedule" },
+          { id: "m2", amount: -500, date: today, note: "Car service", accountId: "acc-001", source: "manual" },
+        ],
+        valuations: [],
+      },
+      {
+        id: "pot-tfsa", name: "TFSA – EasyEquities", type: "tfsa", targetAmount: null, targetDate: null,
+        openingBalance: 5000, annualCap: 36000, isArchived: false, value: 41250, book: 35000,
+        netContributions: 30000, growth: 6250, valuedOn: today, taxYearContributions: 30000, capStatus: "warn",
+        goal: { status: "no_target" },
+        movements: [{ id: "m3", amount: 5000, date: today, note: "Year-end bonus", accountId: "acc-001", source: "bonus" }],
+        valuations: [{ id: "v1", value: 41250, date: today }],
+      },
+    ],
+  };
+}
+
+// ─── Mock home dashboard ──────────────────────────────────────
+
+export function getMockHomeData(): import("@/backend/lib/types/database.types").AllowanceDashboardData {
+  const today = todayISO();
+  const cycle = getCycleOffset(today, MOCK_CYCLE, 0);
+  const view = getMockScheduleView();
+  const occurrences = view.cycles[1].occurrences;
+  const budgets = getMockBudgetView().cycles[1];
+  return {
+    safeToSpend: 9214.33,
+    perDay: 541.43,
+    baseline: 23810.55,
+    incomeExpected: 0,
+    unallocatedWindfall: 10000,
+    incomeToConfirm: [],
+    obligations: 5169.99,
+    saved: 1500,
+    variableSpend: 7926.23,
+    cycleStart: cycle.start,
+    cycleEnd: cycle.end,
+    daysLeft: 17,
+    recentTxns: MOCK_TRANSACTIONS.slice(0, 5),
+    upcoming: occurrences.filter((o) => o.status === "upcoming"),
+    envelopes: budgets.envelopes
+      .filter((e) => e.inCycle)
+      .map((e) => ({
+        categoryId: e.category.id, name: e.category.name, color: e.category.color,
+        budget: e.budget, spent: e.spent, left: e.left, status: e.status,
+      })),
+    pots: getMockPotsView().pots.map((p) => ({
+      id: p.id, name: p.name, value: p.value, targetAmount: p.targetAmount,
+      goalPct: p.targetAmount ? Math.round((p.value / p.targetAmount) * 100) : null,
+    })),
+    billing: { pendingTotal: 1450, pendingCount: 4, openTotal: 1450, openCount: 3 },
+  };
+}

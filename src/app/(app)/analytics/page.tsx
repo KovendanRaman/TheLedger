@@ -9,8 +9,8 @@ import { BottomNav } from "@/frontend/components/bottom-nav";
 import { PageTransition } from "@/frontend/components/page-transition";
 import { IS_MOCK_MODE, MOCK_TRANSACTIONS, MOCK_CATEGORIES } from "@/backend/lib/mock-data";
 import { getUserTransactions, getCategories, getUserIncomes, getUserProfile } from "@/backend/actions/data";
-import { getRecurringExpenses } from "@/backend/actions/allowance";
-import type { Transaction, Category, Income, RecurringExpense } from "@/backend/lib/types/database.types";
+import type { Transaction, Category } from "@/backend/lib/types/database.types";
+import type { ChartTooltipProps } from "@/frontend/components/chart-tooltip-types";
 import { formatCurrency } from "@/backend/lib/utils";
 import {
   ChevronLeft, TrendingUp,
@@ -24,7 +24,7 @@ import { cn } from "@/backend/lib/utils";
 import { TransactionListSkeleton, Shimmer } from "@/frontend/components/transaction-card-skeleton";
 import { format, subDays, subMonths, startOfMonth, endOfMonth, parseISO, isAfter, isBefore, isSameMonth, differenceInDays } from "date-fns";
 import { DateRange } from "react-day-picker";
-import { useAppMode } from "@/frontend/components/app-mode-provider";
+import { useFeatures } from "@/frontend/components/app-mode-provider";
 import { Calendar } from "@/frontend/components/ui/calendar";
 
 type Period = "month" | "year" | "all" | "custom";
@@ -42,26 +42,26 @@ function getCategoryById(categories: Category[], id: string | null) {
 
 // ─── Tooltip components ───────────────────────────────────────────────────────
 
-function BarTooltip({ active, payload, label }: any) {
+function BarTooltip({ active, payload, label }: ChartTooltipProps) {
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-white dark:bg-[#1a1a2e] px-4 py-3 rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.1)] border border-border/40 dark:border-white/10">
       <p className="text-[12px] font-bold text-muted-foreground mb-2">{label}</p>
-      {payload.map((entry: any, i: number) => (
+      {payload.map((entry, i) => (
         <div key={i} className="flex items-center gap-3 mb-1 last:mb-0">
           <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: entry.color }} />
           <span className="text-[13px] text-foreground flex-1 pr-4">{entry.name}</span>
-          <span className="text-[13px] font-bold font-mono">R{entry.value.toLocaleString("en-ZA")}</span>
+          <span className="text-[13px] font-bold font-mono">R{(entry.value ?? 0).toLocaleString("en-ZA")}</span>
         </div>
       ))}
     </div>
   );
 }
 
-function PieTooltip({ active, payload }: any) {
+function PieTooltip({ active, payload }: ChartTooltipProps) {
   if (!active || !payload?.length) return null;
-  const { name, color } = payload[0].payload;
-  const value = payload[0].value;
+  const { name, color } = payload[0].payload ?? {};
+  const value = payload[0].value ?? 0;
   return (
     <div className="bg-white dark:bg-[#1a1a2e] px-3 py-2 rounded-xl shadow-lg border border-border/50 dark:border-white/10 text-center">
       <p className="text-[11px] font-semibold text-muted-foreground mb-0.5">{name}</p>
@@ -146,10 +146,12 @@ function AnalyticsSkeleton({ appMode }: { appMode: "INVOICE" | "ALLOWANCE" }) {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function AnalyticsPage() {
-  const { appMode } = useAppMode();
+  const { features } = useFeatures();
+  // Phase 6 reworks analytics around pay cycles. Until then, users with parent
+  // billing keep the billable/personal view; everyone else gets income vs spend.
+  const appMode: "INVOICE" | "ALLOWANCE" = features.parentBilling ? "INVOICE" : "ALLOWANCE";
   const [allTxns, setAllTxns] = useState<Transaction[]>([]);
-  const [allIncomes, setAllIncomes] = useState<any[]>([]);
-  const [allDebits, setAllDebits] = useState<RecurringExpense[]>([]);
+  const [allIncomes, setAllIncomes] = useState<Awaited<ReturnType<typeof getUserIncomes>>>([]);
   const [categories, setCategories] = useState<Category[]>(MOCK_CATEGORIES);
   const [loading, setLoading] = useState(true);
   const [period, setPeriod] = useState<Period>("month");
@@ -197,26 +199,21 @@ export default function AnalyticsPage() {
           setAllTxns(MOCK_TRANSACTIONS);
           setCategories(MOCK_CATEGORIES);
           setAllIncomes([
-             { id: "inc1", amount: 2500, source: "Allowance", date: new Date().toISOString(), is_recurring: true }
-          ]);
-          setAllDebits([
-             { id: "deb1", user_id: "mock", name: "Spotify", amount: 60, billing_date: 10, is_active: true, created_at: new Date().toISOString() }
+             { id: "inc1", amount: 2500, source: "Allowance", type: "other" as const, date: new Date().toISOString().slice(0, 10) }
           ]);
           setLoading(false);
         }
         return;
       }
-      const [txns, cats, incomes, debits] = await Promise.all([
+      const [txns, cats, incomes] = await Promise.all([
         getUserTransactions(),
         getCategories(),
         getUserIncomes(),
-        getRecurringExpenses(),
       ]);
       if (!cancelled) {
         setAllTxns(txns);
         setCategories(cats);
         setAllIncomes(incomes);
-        setAllDebits(debits);
         setLoading(false);
       }
     }
@@ -246,7 +243,6 @@ export default function AnalyticsPage() {
   const filteredIncomes = useMemo(() => {
     const now = new Date();
     return allIncomes.filter(i => {
-       if (i.is_recurring) return true;
        const dateStr = i.date || new Date().toISOString();
        if (period === "month") return isSameMonth(parseISO(dateStr), now);
        if (period === "year") {
@@ -264,9 +260,12 @@ export default function AnalyticsPage() {
 
   // ─── KPIs ───────────────────────────────────────────────────────────────────
   const kpis = useMemo(() => {
-    let totalSpend = 0, billable = 0, personal = 0;
+    // Scheduled payments (debit orders etc.) are real transactions linked to a
+    // schedule occurrence: they count as fixed spend, everything else as variable.
+    let totalSpend = 0, billable = 0, personal = 0, totalFixedSpend = 0;
     for (const t of filteredTxns) {
       totalSpend += t.amount;
+      if (t.occurrence_id) totalFixedSpend += t.amount;
       if (t.is_invoicable) billable += t.amount;
       else personal += t.amount;
     }
@@ -275,28 +274,12 @@ export default function AnalyticsPage() {
       ? Math.max(1, differenceInDays(customRange.to, customRange.from) + 1)
       : 30;
 
-    let totalFixedSpend = 0;
-    const activeDebits = allDebits.filter(d => d.is_active);
-    for (const d of activeDebits) {
-       if (period === "month") totalFixedSpend += d.amount;
-       if (period === "year") totalFixedSpend += d.amount * 12;
-       if (period === "all") totalFixedSpend += d.amount * 6;
-       if (period === "custom") totalFixedSpend += d.amount * (customDays / 30);
-    }
+    const trueTotalSpend = totalSpend;
 
-    const trueTotalSpend = totalSpend + totalFixedSpend;
-
+    // Income is what was actually received in the period (salary and other
+    // recurring income are real rows created by their schedules).
     let totalIncome = 0;
-    for (const inc of filteredIncomes) {
-       if (inc.is_recurring) {
-          if (period === "month") totalIncome += inc.amount;
-          if (period === "year") totalIncome += inc.amount * 12;
-          if (period === "all") totalIncome += inc.amount * 6;
-          if (period === "custom") totalIncome += inc.amount * (customDays / 30);
-       } else {
-          totalIncome += inc.amount;
-       }
-    }
+    for (const inc of filteredIncomes) totalIncome += inc.amount;
 
     // Days in selected period
     const now = new Date();
@@ -313,7 +296,7 @@ export default function AnalyticsPage() {
 
     return { 
       totalSpend: trueTotalSpend, 
-      variableSpend: totalSpend,
+      variableSpend: totalSpend - totalFixedSpend,
       fixedSpend: totalFixedSpend,
       billableTotal: billable, 
       personalTotal: personal, 
@@ -322,7 +305,7 @@ export default function AnalyticsPage() {
       totalIncome,
       netCashflow: totalIncome - trueTotalSpend
     };
-  }, [filteredTxns, filteredIncomes, allDebits, period, customRange]);
+  }, [filteredTxns, filteredIncomes, period, customRange]);
 
   const { totalSpend, fixedSpend, billableTotal, personalTotal, billablePct, dailyAvg, totalIncome, netCashflow } = kpis;
 
@@ -344,7 +327,6 @@ export default function AnalyticsPage() {
 
     // Incomes
     filteredIncomes.forEach((i) => {
-      if (i.is_recurring) return; // Ignore recurring in the bar chart individual buckets for now to avoid complexity
       const dateStr = i.date || new Date().toISOString();
       const key = dateStr.substring(0, 7);
       if (!buckets[key]) {
@@ -353,19 +335,10 @@ export default function AnalyticsPage() {
       buckets[key].totalIncome += i.amount;
     });
 
-    // Add recurring base to all buckets
-    const recIncomeSum = filteredIncomes.filter(i => i.is_recurring).reduce((s, i) => s + i.amount, 0);
-    const recDebitSum = allDebits.filter(d => d.is_active).reduce((s, d) => s + d.amount, 0);
-    
-    Object.values(buckets).forEach(b => { 
-      b.totalIncome += recIncomeSum; 
-      b.totalSpend += recDebitSum;
-    });
-
     return Object.entries(buckets)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([, v]) => v);
-  }, [filteredTxns, filteredIncomes, allDebits]);
+  }, [filteredTxns, filteredIncomes]);
 
   // ─── Category breakdown ─────────────────────────────────────────────────────
   const categoryData = useMemo(() => {
@@ -401,7 +374,7 @@ export default function AnalyticsPage() {
 
   const isEmpty = !loading && filteredTxns.length === 0 && appMode === "INVOICE";
   // For allowance mode, we might have incomes and debits but no transactions
-  const isAllowanceEmpty = !loading && filteredTxns.length === 0 && allIncomes.length === 0 && allDebits.length === 0;
+  const isAllowanceEmpty = !loading && filteredTxns.length === 0 && allIncomes.length === 0;
 
   // ─── PDF export ─────────────────────────────────────────────────────────────
   const periodLabel = useMemo(() => {
@@ -440,7 +413,7 @@ export default function AnalyticsPage() {
     } finally {
       setPdfLoading(null);
     }
-  }, [filteredTxns, categories, period, pdfLoading]);
+  }, [filteredTxns, categories, periodLabel, pdfLoading]);
 
   return (
     <PageTransition className="min-h-screen bg-background pb-36 lg:pb-16">
@@ -885,7 +858,6 @@ export default function AnalyticsPage() {
                 {[
                   {
                     label: "Pending",
-                    sublabel: "awaiting invoice",
                     amount: statusData.pending,
                     count: statusData.pendingCount,
                     icon: Clock,
@@ -894,7 +866,6 @@ export default function AnalyticsPage() {
                   },
                   {
                     label: "Invoiced",
-                    sublabel: "on open invoice",
                     amount: statusData.invoiced,
                     count: statusData.invoicedCount,
                     icon: FileCheck,
@@ -903,14 +874,13 @@ export default function AnalyticsPage() {
                   },
                   {
                     label: "Settled",
-                    sublabel: "paid by parent",
                     amount: statusData.settled,
                     count: statusData.settledCount,
                     icon: CheckCircle2,
                     bg: "bg-emerald-50 dark:bg-emerald-500/20",
                     text: "text-emerald-600 dark:text-emerald-400",
                   },
-                ].map(({ label, sublabel, amount, count, icon: Icon, bg, text }) => (
+                ].map(({ label, amount, count, icon: Icon, bg, text }) => (
                   <div key={label} className={cn("rounded-[1.25rem] p-3 sm:p-3.5", bg)}>
                     <div className="w-7 h-7 rounded-full bg-white dark:bg-[#1a1a2e] flex items-center justify-center mb-2 shadow-sm">
                       <Icon className={cn("h-3.5 w-3.5", text)} />

@@ -125,7 +125,7 @@ export default function LandingPage() {
           </h1>
 
           <p className="text-lg sm:text-xl text-muted-foreground leading-relaxed max-w-2xl mb-10">
-            The Ledger is the simplest way for students to log daily expenses. Whether you're sending clean invoices to your parents for reimbursable costs, or simply tracking a fixed monthly allowance — do it all from one dynamic dashboard.
+            The Ledger is the simplest way for students to log daily expenses. Whether you&apos;re sending clean invoices to your parents for reimbursable costs, or simply tracking a fixed monthly allowance — do it all from one dynamic dashboard.
           </p>
 
           <div className="flex flex-wrap items-center gap-4">
