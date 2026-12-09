@@ -6,7 +6,7 @@ import { CategoryBadge } from "@/frontend/components/category-badge";
 import { CategoryIcon } from "@/frontend/components/category-icon";
 import { AnimatedCounter } from "@/frontend/components/animated-counter";
 import type { AllowanceDashboardData } from "@/backend/lib/types/database.types";
-import { CalendarDays, TrendingDown, ShieldCheck, Wallet, ArrowRight, Gift, BadgeCheck } from "lucide-react";
+import { CalendarDays, TrendingDown, ShieldCheck, Wallet, ArrowRight, Gift, BadgeCheck, PiggyBank } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/backend/lib/utils";
 import { diffDays, todayISO } from "@/backend/lib/cycle";
@@ -24,6 +24,7 @@ export function AllowanceDashboard({ data }: Props) {
     incomeToConfirm,
     baseline,
     obligations,
+    saved,
     variableSpend,
     cycleStart,
     cycleEnd,
@@ -33,7 +34,7 @@ export function AllowanceDashboard({ data }: Props) {
   } = data;
 
   // Runway percentage: how much of spendable budget has been used
-  const spendable = Math.max(baseline - obligations, 0);
+  const spendable = Math.max(baseline - obligations - saved, 0);
   const spendPct = spendable > 0 ? Math.min((variableSpend / spendable) * 100, 100) : 100;
   const isNegative = safeToSpend < 0;
 
@@ -142,10 +143,11 @@ export function AllowanceDashboard({ data }: Props) {
       )}
 
       {/* ── Stats Row ───────────────────────────────────────── */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
           { label: "Income", value: baseline, icon: TrendingDown, colorClass: "text-emerald-500", bgClass: "bg-emerald-500/10" },
           { label: "Fixed Costs", value: obligations, icon: ShieldCheck, colorClass: "text-violet-500", bgClass: "bg-violet-500/10" },
+          { label: "Saved", value: saved, icon: PiggyBank, colorClass: "text-sky-500", bgClass: "bg-sky-500/10" },
           { label: "Variable", value: variableSpend, icon: Wallet, colorClass: "text-amber-500", bgClass: "bg-amber-500/10" },
         ].map(({ label, value, icon: Icon, colorClass, bgClass }) => (
           <div key={label} className="bg-white dark:bg-[#1a1a2e] p-3 sm:p-4 rounded-2xl border border-border/40 dark:border-white/10 shadow-sm">

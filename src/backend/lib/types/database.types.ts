@@ -17,7 +17,16 @@ export type ScheduleFrequency = "monthly" | "annual" | "weekly" | "once";
 export type OccurrenceStatus = "upcoming" | "done" | "skipped";
 export type IncomeType = "salary" | "bonus" | "side" | "interest" | "gift" | "refund" | "other";
 export type IncomeStatus = "expected" | "received";
-export type AllocationTarget = "spend" | "aside";
+export type AllocationTarget = "spend" | "aside" | "pot";
+export type PotType = "emergency" | "tfsa" | "retirement" | "brokerage" | "general";
+
+/** One part of a saved bonus split. Percentages across a preset add up to 100. */
+export interface PresetSplit {
+  target: AllocationTarget;
+  /** Required when target = "pot". */
+  potId?: string | null;
+  percent: number;
+}
 
 /** Payslip deductions, for display only. */
 export interface Deductions {
@@ -124,6 +133,7 @@ export interface Income {
 export interface IncomeAllocation {
   id: string;
   target: AllocationTarget;
+  potId?: string | null;
   amount: number;
   date: string;
 }
@@ -144,7 +154,7 @@ export interface Account {
   credit_limit: number | null;
   is_default: boolean;
   is_archived: boolean;
-  /** opening balance + income − spending. Negative on a credit card = owed. */
+  /** opening + income − spending − into pots + transfers in − transfers out. Negative on a credit card = owed. */
   balance: number;
 }
 
@@ -164,6 +174,10 @@ export interface Schedule {
   is_active: boolean;
   category_id: string | null;
   account_id: string | null;
+  /** Transfers into a pot. */
+  pot_id: string | null;
+  /** Transfers to another account. */
+  to_account_id: string | null;
   auto_confirm: boolean;
   amount_is_estimate: boolean;
 }
@@ -209,6 +223,8 @@ export interface AllowanceDashboardData {
   incomeToConfirm: Occurrence[];
   /** Debit orders etc. due this cycle (done + upcoming). */
   obligations: number;
+  /** Moved into pots this cycle (scheduled + one-off, net of withdrawals). */
+  saved: number;
   /** Spending not linked to a schedule. */
   variableSpend: number;
   cycleStart: string;
@@ -216,6 +232,6 @@ export interface AllowanceDashboardData {
   cycleEnd: string;
   daysLeft: number;
   recentTxns: Transaction[];
-  /** Outgoing occurrences still to come this cycle. */
+  /** Outgoing and savings occurrences still to come this cycle. */
   upcoming: Occurrence[];
 }

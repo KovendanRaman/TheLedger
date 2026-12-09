@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 // Relative import: drizzle-kit loads this file without the tsconfig "@/" alias.
-import type { Deductions } from "../types/database.types";
+import type { Deductions, PresetSplit } from "../types/database.types";
 import {
   pgTable,
   pgEnum,
@@ -77,8 +77,16 @@ export const incomeStatusEnum = pgEnum("income_status", ["expected", "received"]
 
 export const categoryKindEnum = pgEnum("category_kind", ["expense", "income"]);
 
-/** Where part of a windfall went. "pot" joins in Phase 4. */
-export const allocationTargetEnum = pgEnum("allocation_target", ["spend", "aside"]);
+/** Where part of a windfall went. */
+export const allocationTargetEnum = pgEnum("allocation_target", ["spend", "aside", "pot"]);
+
+export const potTypeEnum = pgEnum("pot_type", [
+  "emergency",
+  "tfsa",
+  "retirement",
+  "brokerage",
+  "general",
+]);
 
 // ─── Users (auth + profile combined) ─────────────────────────
 export const users = pgTable("users", {
@@ -226,9 +234,12 @@ export const schedules = pgTable(
     endDate: date("end_date"),
     isActive: boolean("is_active").notNull().default(true),
     categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
+    /** Money out / transfers: the account it leaves. Money in: the account it lands in. */
     accountId: uuid("account_id").references(() => accounts.id, { onDelete: "set null" }),
-    /** FK to pots added in Phase 4. */
-    potId: uuid("pot_id"),
+    /** Transfers into a pot. */
+    potId: uuid("pot_id").references((): AnyPgColumn => pots.id, { onDelete: "set null" }),
+    /** Transfers to another of the user's accounts (e.g. a card repayment). */
+    toAccountId: uuid("to_account_id").references(() => accounts.id, { onDelete: "set null" }),
     autoConfirm: boolean("auto_confirm").notNull().default(true),
     amountIsEstimate: boolean("amount_is_estimate").notNull().default(false),
     /** Occurrences exist for every scheduled date up to and including this one. */
@@ -355,8 +366,8 @@ export const incomeAllocations = pgTable(
       .notNull()
       .references(() => incomes.id, { onDelete: "cascade" }),
     target: allocationTargetEnum("target").notNull(),
-    /** FK to pots added in Phase 4. */
-    potId: uuid("pot_id"),
+    /** Set when target = "pot". */
+    potId: uuid("pot_id").references((): AnyPgColumn => pots.id, { onDelete: "set null" }),
     amount: money("amount").notNull(),
     date: date("date").notNull(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -365,6 +376,124 @@ export const incomeAllocations = pgTable(
     index("income_allocations_income_idx").on(t.incomeId),
     index("income_allocations_user_date_idx").on(t.userId, t.date),
   ]
+);
+
+// ─── Allocation presets ───────────────────────────────────────
+// Saved bonus splits, e.g. 50% emergency / 30% invest / 20% spend.
+export const allocationPresets = pgTable(
+  "allocation_presets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    splits: jsonb("splits").$type<PresetSplit[]>().notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("allocation_presets_user_idx").on(t.userId)]
+);
+
+// ─── Pots (savings & investments) ─────────────────────────────
+// Money set aside, kept apart from spending. Moving money in or out is a
+// transfer (pot_movements), never an expense.
+export const pots = pgTable(
+  "pots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    type: potTypeEnum("type").notNull().default("general"),
+    targetAmount: money("target_amount"),
+    targetDate: date("target_date"),
+    openingBalance: money("opening_balance").notNull().default("0"),
+    /** User-entered yearly limit (e.g. TFSA); contributions are tracked per tax year. */
+    annualContributionCap: money("annual_contribution_cap"),
+    isArchived: boolean("is_archived").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("pots_user_idx").on(t.userId)]
+);
+
+export const potMovements = pgTable(
+  "pot_movements",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    potId: uuid("pot_id")
+      .notNull()
+      .references(() => pots.id, { onDelete: "cascade" }),
+    /** + contribution, − withdrawal. */
+    amount: money("amount").notNull(),
+    /** The account the money left (contribution) or went back to (withdrawal). */
+    accountId: uuid("account_id").references(() => accounts.id, { onDelete: "set null" }),
+    date: date("date").notNull(),
+    note: text("note"),
+    /** Set when this is the actual for a scheduled contribution. Unique: one each. */
+    occurrenceId: uuid("occurrence_id")
+      .unique("pot_movements_occurrence_id_unique")
+      .references(() => scheduleOccurrences.id, { onDelete: "set null" }),
+    /** Set when this came from splitting a bonus. Deleting the allocation deletes it. */
+    allocationId: uuid("allocation_id")
+      .unique("pot_movements_allocation_id_unique")
+      .references(() => incomeAllocations.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("pot_movements_pot_idx").on(t.potId),
+    index("pot_movements_user_date_idx").on(t.userId, t.date),
+  ]
+);
+
+/** Manual market-value snapshots, for investments. */
+export const potValuations = pgTable(
+  "pot_valuations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    potId: uuid("pot_id")
+      .notNull()
+      .references(() => pots.id, { onDelete: "cascade" }),
+    value: money("value").notNull(),
+    date: date("date").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("pot_valuations_pot_idx").on(t.potId)]
+);
+
+// ─── Account transfers ────────────────────────────────────────
+// Money moving between the user's own accounts (e.g. paying off a card).
+// Never spending, never income.
+export const accountTransfers = pgTable(
+  "account_transfers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    fromAccountId: uuid("from_account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    toAccountId: uuid("to_account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    amount: money("amount").notNull(),
+    date: date("date").notNull(),
+    note: text("note"),
+    /** Set when this is the actual for a scheduled transfer. Unique: one each. */
+    occurrenceId: uuid("occurrence_id")
+      .unique("account_transfers_occurrence_id_unique")
+      .references(() => scheduleOccurrences.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("account_transfers_user_date_idx").on(t.userId, t.date)]
 );
 
 // ─── Recurring Expenses (Debit Orders) ───────────────────────
@@ -397,3 +526,8 @@ export type Transaction = typeof transactions.$inferSelect;
 export type ParentalLink = typeof parentalLinks.$inferSelect;
 export type Income = typeof incomes.$inferSelect;
 export type IncomeAllocation = typeof incomeAllocations.$inferSelect;
+export type Pot = typeof pots.$inferSelect;
+export type PotMovement = typeof potMovements.$inferSelect;
+export type PotValuation = typeof potValuations.$inferSelect;
+export type AccountTransfer = typeof accountTransfers.$inferSelect;
+export type AllocationPreset = typeof allocationPresets.$inferSelect;

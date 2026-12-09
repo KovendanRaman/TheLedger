@@ -24,7 +24,8 @@ import { BottomNav } from "@/frontend/components/bottom-nav";
 import { PageTransition } from "@/frontend/components/page-transition";
 import type { Category, IncomeType } from "@/backend/lib/types/database.types";
 import { IS_MOCK_MODE, MOCK_CATEGORIES } from "@/backend/lib/mock-data";
-import { ChevronLeft, Receipt, Loader2, PlusCircle, ArrowDownCircle, ArrowUpCircle } from "lucide-react";
+import { ChevronLeft, Receipt, Loader2, PlusCircle, ArrowDownCircle, ArrowUpCircle, ArrowLeftRight } from "lucide-react";
+import { TransferForm } from "@/frontend/components/transfer-form";
 import Link from "next/link";
 import { useAppMode } from "@/frontend/components/app-mode-provider";
 import { cn } from "@/backend/lib/utils";
@@ -44,7 +45,7 @@ export default function AddTransactionPage() {
   const { appMode } = useAppMode();
   const [isPending, startTransition] = useTransition();
 
-  const [activeTab, setActiveTab] = useState<"expense" | "income">("expense");
+  const [activeTab, setActiveTab] = useState<"expense" | "income" | "transfer">("expense");
 
   // Expense State
   const [amount, setAmount] = useState("");
@@ -182,6 +183,19 @@ export default function AddTransactionPage() {
               <ArrowUpCircle className="h-4 w-4" />
               Income
             </button>
+            <button
+              onClick={() => setActiveTab("transfer")}
+              type="button"
+              className={cn(
+                "flex-1 flex items-center justify-center gap-2 h-11 rounded-xl text-[14px] font-bold transition-all",
+                activeTab === "transfer"
+                  ? "bg-white dark:bg-[#1a1a2e] text-primary shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <ArrowLeftRight className="h-4 w-4" />
+              Transfer
+            </button>
           </div>
         </div>
       )}
@@ -312,6 +326,8 @@ export default function AddTransactionPage() {
             )}
           </Button>
         </form>
+      ) : activeTab === "transfer" ? (
+        <TransferForm />
       ) : (
         <form onSubmit={handleIncomeSubmit} className="px-5 space-y-6">
           <div className="space-y-2">

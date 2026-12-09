@@ -3,7 +3,14 @@
 import { and, asc, eq, gte, gt } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/backend/lib/db";
-import { incomes, scheduleOccurrences, schedules, transactions } from "@/backend/lib/db/schema";
+import {
+  accountTransfers,
+  incomes,
+  potMovements,
+  scheduleOccurrences,
+  schedules,
+  transactions,
+} from "@/backend/lib/db/schema";
 import { requireUserId } from "@/backend/lib/server/session";
 import { resolveAccountId } from "@/backend/lib/server/accounts";
 import {
@@ -12,7 +19,10 @@ import {
   ensureOccurrences,
   getCycleSettings,
   getOccurrencesBetween,
+  requireOwnAccountId,
   resolveCategoryId,
+  resolvePotId,
+  transferTargetError,
   type OccurrenceRow,
 } from "@/backend/lib/server/occurrences";
 import { addDays, getCycleOffset, parseISODate, todayISO, type ISODate } from "@/backend/lib/cycle";
@@ -27,14 +37,18 @@ import type {
   ScheduleKind,
 } from "@/backend/lib/types/database.types";
 
-/** Kinds allowed per direction. Transfers (savings, investments) arrive in Phase 4. */
-const KINDS_BY_DIRECTION: Record<"in" | "out", ScheduleKind[]> = {
+/** Kinds allowed per direction. */
+const KINDS_BY_DIRECTION: Record<"in" | "out" | "transfer", ScheduleKind[]> = {
   out: ["debit_order", "scheduled_payment", "subscription", "other"],
   in: ["salary", "other"],
+  // Into a pot (savings / investment contribution) or to another account (e.g. card repayment).
+  transfer: ["savings_contribution", "investment_contribution", "debit_order", "scheduled_payment", "other"],
 };
 
+const POT_KINDS: ScheduleKind[] = ["savings_contribution", "investment_contribution"];
+
 export interface ScheduleInput {
-  direction: "in" | "out";
+  direction: "in" | "out" | "transfer";
   name: string;
   amount: string;
   kind: ScheduleKind;
@@ -47,6 +61,10 @@ export interface ScheduleInput {
   endDate: ISODate | null;
   categoryId: string | null;
   accountId: string | null;
+  /** Transfers: the pot it goes into… */
+  potId?: string | null;
+  /** …or the account it goes to. */
+  toAccountId?: string | null;
   autoConfirm: boolean;
   amountIsEstimate: boolean;
 }
@@ -77,7 +95,7 @@ async function parseScheduleInput(userId: string, input: ScheduleInput) {
   const name = input.name.trim();
   if (!name) throw new Error("Name is required.");
   if (name.length > 60) throw new Error("Name is too long (max 60 characters).");
-  if (input.direction !== "in" && input.direction !== "out") throw new Error("Invalid direction.");
+  if (!["in", "out", "transfer"].includes(input.direction)) throw new Error("Invalid direction.");
   if (!KINDS_BY_DIRECTION[input.direction].includes(input.kind)) {
     throw new Error("That kind of schedule isn't supported yet.");
   }
@@ -98,14 +116,29 @@ async function parseScheduleInput(userId: string, input: ScheduleInput) {
   const ruleError = validateRule(rule);
   if (ruleError) throw new Error(ruleError);
 
+  const accountId = await resolveAccountId(userId, input.accountId);
+  let potId: string | null = null;
+  let toAccountId: string | null = null;
+  if (input.direction === "transfer") {
+    if (POT_KINDS.includes(input.kind) || input.potId) {
+      potId = await resolvePotId(userId, input.potId);
+    } else {
+      toAccountId = await requireOwnAccountId(userId, input.toAccountId);
+      if (toAccountId === accountId) throw new Error("Choose two different accounts.");
+    }
+  }
+
   return {
     name,
     amount: fromCents(cents),
     direction: input.direction,
     kind: input.kind,
     ...rule,
-    categoryId: await resolveCategoryId(userId, input.categoryId),
-    accountId: await resolveAccountId(userId, input.accountId),
+    // Transfers aren't spending, so they have no category.
+    categoryId: input.direction === "transfer" ? null : await resolveCategoryId(userId, input.categoryId),
+    accountId,
+    potId,
+    toAccountId,
     autoConfirm: input.autoConfirm,
     amountIsEstimate: input.amountIsEstimate,
   };
@@ -128,6 +161,8 @@ function mapSchedule(s: typeof schedules.$inferSelect): Schedule {
     is_active: s.isActive,
     category_id: s.categoryId,
     account_id: s.accountId,
+    pot_id: s.potId,
+    to_account_id: s.toAccountId,
     auto_confirm: s.autoConfirm,
     amount_is_estimate: s.amountIsEstimate,
   };
@@ -365,6 +400,8 @@ async function getOwnedOccurrence(userId: string, id: string) {
       kind: schedules.kind,
       categoryId: schedules.categoryId,
       accountId: schedules.accountId,
+      potId: schedules.potId,
+      toAccountId: schedules.toAccountId,
       autoConfirm: schedules.autoConfirm,
       direction: schedules.direction,
     })
@@ -373,7 +410,6 @@ async function getOwnedOccurrence(userId: string, id: string) {
     .where(and(eq(scheduleOccurrences.id, id), eq(scheduleOccurrences.userId, userId)))
     .limit(1);
   if (!row) throw new Error("Payment not found.");
-  if (row.direction === "transfer") throw new Error("That kind of schedule isn't supported yet.");
   return row;
 }
 
@@ -404,6 +440,8 @@ export async function completeOccurrence(
     // Early → today; otherwise on its due date.
     const date = occ.dueDate <= today ? occ.dueDate : today;
     const details = occ.direction === "in" ? parsePayslipInput(payslip) : {};
+    const targetError = transferTargetError(occ);
+    if (targetError) throw new Error(targetError);
 
     await db.batch([
       actualInsert(
@@ -416,6 +454,8 @@ export async function completeOccurrence(
           direction: occ.direction,
           categoryId: occ.categoryId,
           accountId: await resolveAccountId(userId, occ.accountId),
+          potId: occ.potId,
+          toAccountId: occ.toAccountId,
         },
         amount,
         date,
@@ -527,6 +567,14 @@ export async function editOccurrence(
           .update(incomes)
           .set({ ...(amount ? { netAmount: amount } : {}), ...(dueDate ? { date: dueDate } : {}) })
           .where(and(eq(incomes.occurrenceId, id), eq(incomes.userId, userId))),
+        db
+          .update(potMovements)
+          .set({ ...(amount ? { amount } : {}), ...(dueDate ? { date: dueDate } : {}) })
+          .where(and(eq(potMovements.occurrenceId, id), eq(potMovements.userId, userId))),
+        db
+          .update(accountTransfers)
+          .set({ ...(amount ? { amount } : {}), ...(dueDate ? { date: dueDate } : {}) })
+          .where(and(eq(accountTransfers.occurrenceId, id), eq(accountTransfers.userId, userId))),
       ]);
     }
     revalidate();

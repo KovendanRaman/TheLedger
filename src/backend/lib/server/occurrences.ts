@@ -7,8 +7,12 @@ import { and, eq, gte, inArray, lte, lt, isNull, or } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { db } from "@/backend/lib/db";
 import {
+  accountTransfers,
+  accounts,
   categories,
   incomes,
+  potMovements,
+  pots,
   scheduleOccurrences,
   schedules,
   transactions,
@@ -92,7 +96,7 @@ export async function ensureOccurrences(
       and(
         eq(schedules.userId, userId),
         eq(schedules.isActive, true),
-        inArray(schedules.direction, ["out", "in"]), // transfers: Phase 4
+        inArray(schedules.direction, ["out", "in", "transfer"]),
         or(isNull(schedules.generatedThrough), lt(schedules.generatedThrough, through))
       )
     );
@@ -146,6 +150,16 @@ export interface ActualSource {
   direction: Schedule["direction"];
   categoryId: string | null;
   accountId: string | null;
+  potId: string | null;
+  toAccountId: string | null;
+}
+
+/** A transfer schedule can only be confirmed if it still has somewhere to go. */
+export function transferTargetError(o: Pick<ActualSource, "direction" | "potId" | "toAccountId" | "accountId">): string | null {
+  if (o.direction !== "transfer") return null;
+  if (o.potId) return null;
+  if (o.toAccountId && o.accountId) return null;
+  return "This transfer's pot or account no longer exists. Edit the schedule first.";
 }
 
 export interface PayslipDetails {
@@ -155,8 +169,9 @@ export interface PayslipDetails {
 
 /**
  * The insert that records what actually happened for an occurrence: a
- * transaction for money out, a received income for money in. Both have a
- * unique occurrence_id, so ON CONFLICT DO NOTHING makes it happen at most once.
+ * transaction (money out), a received income (money in), a pot movement or an
+ * account transfer (transfers). Each has a unique occurrence_id, so ON
+ * CONFLICT DO NOTHING makes it happen at most once.
  */
 export function actualInsert(
   userId: string,
@@ -165,6 +180,34 @@ export function actualInsert(
   date: ISODate,
   payslip: PayslipDetails = {}
 ) {
+  if (o.direction === "transfer") {
+    if (o.potId) {
+      return db
+        .insert(potMovements)
+        .values({
+          userId,
+          potId: o.potId,
+          amount,
+          accountId: o.accountId,
+          date,
+          note: o.name,
+          occurrenceId: o.occurrenceId,
+        })
+        .onConflictDoNothing({ target: potMovements.occurrenceId });
+    }
+    return db
+      .insert(accountTransfers)
+      .values({
+        userId,
+        fromAccountId: o.accountId!,
+        toAccountId: o.toAccountId!,
+        amount,
+        date,
+        note: o.name,
+        occurrenceId: o.occurrenceId,
+      })
+      .onConflictDoNothing({ target: accountTransfers.occurrenceId });
+  }
   if (o.direction === "in") {
     return db
       .insert(incomes)
@@ -199,9 +242,15 @@ export function actualInsert(
     .onConflictDoNothing({ target: transactions.occurrenceId });
 }
 
-/** Deletes whatever actual row (transaction or income) an occurrence has. */
+/** Deletes whatever actual row an occurrence has (transaction, income, pot movement or transfer). */
 export function deleteActuals(userId: string, occurrenceId: string) {
   return [
+    db
+      .delete(potMovements)
+      .where(and(eq(potMovements.occurrenceId, occurrenceId), eq(potMovements.userId, userId))),
+    db
+      .delete(accountTransfers)
+      .where(and(eq(accountTransfers.occurrenceId, occurrenceId), eq(accountTransfers.userId, userId))),
     db
       .delete(transactions)
       .where(and(eq(transactions.occurrenceId, occurrenceId), eq(transactions.userId, userId))),
@@ -224,6 +273,8 @@ async function autoConfirmDue(userId: string, today: ISODate): Promise<void> {
       direction: schedules.direction,
       categoryId: schedules.categoryId,
       accountId: schedules.accountId,
+      potId: schedules.potId,
+      toAccountId: schedules.toAccountId,
     })
     .from(scheduleOccurrences)
     .innerJoin(schedules, eq(scheduleOccurrences.scheduleId, schedules.id))
@@ -232,15 +283,14 @@ async function autoConfirmDue(userId: string, today: ISODate): Promise<void> {
         eq(scheduleOccurrences.userId, userId),
         eq(scheduleOccurrences.status, "upcoming"),
         lte(scheduleOccurrences.dueDate, today),
-        eq(schedules.autoConfirm, true),
-        inArray(schedules.direction, ["out", "in"])
+        eq(schedules.autoConfirm, true)
       )
     );
 
-  if (due.length === 0) return;
-
   const writes: BatchItem<"pg">[] = [];
   for (const o of due) {
+    // A transfer whose pot/account was removed waits for the user instead.
+    if (transferTargetError(o)) continue;
     writes.push(
       actualInsert(userId, o, o.expectedAmount, o.dueDate),
       db
@@ -255,6 +305,7 @@ async function autoConfirmDue(userId: string, today: ISODate): Promise<void> {
         )
     );
   }
+  if (writes.length === 0) return;
   await db.batch(writes as [BatchItem<"pg">, ...BatchItem<"pg">[]]);
 }
 
@@ -276,6 +327,8 @@ export async function getOccurrencesBetween(userId: string, from: ISODate, to: I
       autoConfirm: schedules.autoConfirm,
       amountIsEstimate: schedules.amountIsEstimate,
       categoryId: schedules.categoryId,
+      potId: schedules.potId,
+      toAccountId: schedules.toAccountId,
       categoryName: categories.name,
       categoryColor: categories.color,
       transactionId: transactions.id,
@@ -298,3 +351,27 @@ export async function getOccurrencesBetween(userId: string, from: ISODate, to: I
 
 export type OccurrenceRow = Awaited<ReturnType<typeof getOccurrencesBetween>>[number];
 
+
+/** A pot id the user owns and hasn't archived. Throws otherwise. */
+export async function resolvePotId(userId: string, potId: string | null | undefined): Promise<string> {
+  if (!potId) throw new Error("Choose a pot.");
+  const [row] = await db
+    .select({ id: pots.id })
+    .from(pots)
+    .where(and(eq(pots.id, potId), eq(pots.userId, userId), eq(pots.isArchived, false)))
+    .limit(1);
+  if (!row) throw new Error("Pot not found.");
+  return row.id;
+}
+
+/** An account id the user owns and hasn't archived. Throws otherwise (no default fallback). */
+export async function requireOwnAccountId(userId: string, accountId: string | null | undefined): Promise<string> {
+  if (!accountId) throw new Error("Choose an account.");
+  const [row] = await db
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId), eq(accounts.isArchived, false)))
+    .limit(1);
+  if (!row) throw new Error("Account not found.");
+  return row.id;
+}

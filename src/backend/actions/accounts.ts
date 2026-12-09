@@ -3,7 +3,7 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/backend/lib/db";
-import { accounts, incomes, transactions } from "@/backend/lib/db/schema";
+import { accountTransfers, accounts, incomes, potMovements, transactions } from "@/backend/lib/db/schema";
 import { requireUserId } from "@/backend/lib/server/session";
 import { getDefaultAccountId } from "@/backend/lib/server/accounts";
 import { fromCents, toCents } from "@/backend/lib/money";
@@ -60,6 +60,10 @@ export async function getAccounts(): Promise<Account[]> {
       // Only money that has actually arrived counts towards a balance.
       incomeTotal: sql<string>`coalesce((select sum(${incomes.netAmount}) from ${incomes} where ${incomes.accountId} = ${accounts.id} and ${incomes.status} = 'received'), 0)`,
       spendTotal: sql<string>`coalesce((select sum(${transactions.amount}) from ${transactions} where ${transactions.accountId} = ${accounts.id}), 0)`,
+      // Contributions leave the account (+), withdrawals come back (−).
+      potTotal: sql<string>`coalesce((select sum(${potMovements.amount}) from ${potMovements} where ${potMovements.accountId} = ${accounts.id}), 0)`,
+      transfersIn: sql<string>`coalesce((select sum(${accountTransfers.amount}) from ${accountTransfers} where ${accountTransfers.toAccountId} = ${accounts.id}), 0)`,
+      transfersOut: sql<string>`coalesce((select sum(${accountTransfers.amount}) from ${accountTransfers} where ${accountTransfers.fromAccountId} = ${accounts.id}), 0)`,
     })
     .from(accounts)
     .where(eq(accounts.userId, userId))
@@ -73,7 +77,14 @@ export async function getAccounts(): Promise<Account[]> {
     credit_limit: r.creditLimit === null ? null : Number(r.creditLimit),
     is_default: r.isDefault,
     is_archived: r.isArchived,
-    balance: (toCents(r.openingBalance) + toCents(r.incomeTotal) - toCents(r.spendTotal)) / 100,
+    balance:
+      (toCents(r.openingBalance) +
+        toCents(r.incomeTotal) -
+        toCents(r.spendTotal) -
+        toCents(r.potTotal) +
+        toCents(r.transfersIn) -
+        toCents(r.transfersOut)) /
+      100,
   }));
 }
 

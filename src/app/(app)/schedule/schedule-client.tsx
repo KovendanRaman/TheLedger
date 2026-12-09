@@ -51,9 +51,19 @@ const IN_KIND_LABELS: Partial<Record<ScheduleKind, string>> = {
   other: "Other income",
 };
 
+const TRANSFER_KIND_LABELS: Partial<Record<ScheduleKind, string>> = {
+  savings_contribution: "Savings",
+  investment_contribution: "Investment",
+  scheduled_payment: "Card repayment / transfer",
+};
+
 function kindLabel(s: { kind: ScheduleKind; direction: string }) {
-  return (s.direction === "in" ? IN_KIND_LABELS : OUT_KIND_LABELS)[s.kind] ?? s.kind;
+  const labels = s.direction === "in" ? IN_KIND_LABELS : s.direction === "transfer" ? TRANSFER_KIND_LABELS : OUT_KIND_LABELS;
+  return labels[s.kind] ?? s.kind;
 }
+
+type PotOption = { id: string; name: string; type: string };
+const INVESTMENT_POT_TYPES = ["tfsa", "retirement", "brokerage"];
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -86,10 +96,12 @@ export function ScheduleClient({
   view,
   categories,
   accounts,
+  pots,
 }: {
   view: ScheduleView;
   categories: Category[];
   accounts: Account[];
+  pots: PotOption[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -126,6 +138,12 @@ export function ScheduleClient({
   }, [cycle]);
 
   const accountName = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? null;
+  const targetName = (s: Schedule) =>
+    s.direction !== "transfer"
+      ? null
+      : s.pot_id
+        ? `into ${pots.find((p) => p.id === s.pot_id)?.name ?? "a pot"}`
+        : `to ${accountName(s.to_account_id) ?? "an account"}`;
   const activeSchedules = view.schedules.filter((s) => s.is_active && (!s.end_date || s.end_date >= view.today));
   const inactiveSchedules = view.schedules.filter((s) => !activeSchedules.includes(s));
 
@@ -201,7 +219,7 @@ export function ScheduleClient({
               key={s.id}
               schedule={s}
               today={view.today}
-              accountName={accountName(s.account_id)}
+              accountName={[accountName(s.account_id), targetName(s)].filter(Boolean).join(" ") || null}
               category={categories.find((c) => c.id === s.category_id) ?? null}
               pending={pending}
               run={run}
@@ -218,6 +236,7 @@ export function ScheduleClient({
           today={view.today}
           categories={categories}
           accounts={accounts}
+          pots={pots}
           pending={pending}
           onCancel={() => setForm(null)}
           onSubmit={(input, fromDate) =>
@@ -255,7 +274,8 @@ function OccurrenceItem({
 
   let status: { label: string; className: string };
   const incoming = o.direction === "in";
-  if (o.status === "done") status = { label: incoming ? "Received" : "Paid", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" };
+  const moving = o.direction === "transfer";
+  if (o.status === "done") status = { label: incoming ? "Received" : moving ? "Moved" : "Paid", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" };
   else if (o.status === "skipped") status = { label: "Skipped", className: "bg-muted text-muted-foreground" };
   else if (days < 0) status = { label: `${-days}d overdue`, className: "bg-rose-500/10 text-rose-600 dark:text-rose-400" };
   else if (days === 0) status = { label: "Due today", className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" };
@@ -292,7 +312,7 @@ function OccurrenceItem({
         <div className="flex flex-wrap gap-1.5 mt-3 pl-14">
           {o.status === "upcoming" && (
             <>
-              <ActionButton icon={Check} label={incoming ? "Mark received" : "Mark paid"} onClick={() => setEditing("pay")} disabled={pending} primary />
+              <ActionButton icon={Check} label={incoming ? "Mark received" : moving ? "Mark moved" : "Mark paid"} onClick={() => setEditing("pay")} disabled={pending} primary />
               <ActionButton icon={Pencil} label="Change this one" onClick={() => setEditing("edit")} disabled={pending} />
               <ActionButton icon={CircleSlash} label="Skip" onClick={() => run(() => skipOccurrence(o.id), `${o.name} skipped.`)} disabled={pending} />
             </>
@@ -303,7 +323,7 @@ function OccurrenceItem({
               {!(o.auto_confirm && o.due_date <= today) && (
                 <ActionButton icon={RotateCcw} label="Undo" onClick={() => run(() => reopenOccurrence(o.id), incoming ? "Marked as not received." : "Marked as not paid.")} disabled={pending} />
               )}
-              <ActionButton icon={CircleSlash} label="Didn't happen" onClick={() => run(() => skipOccurrence(o.id), `${o.name} skipped and its ${incoming ? "income" : "transaction"} removed.`)} disabled={pending} />
+              <ActionButton icon={CircleSlash} label="Didn't happen" onClick={() => run(() => skipOccurrence(o.id), `${o.name} skipped and its ${incoming ? "income" : moving ? "transfer" : "transaction"} removed.`)} disabled={pending} />
             </>
           )}
           {o.status === "skipped" && !(o.auto_confirm && o.due_date <= today) && (
@@ -318,7 +338,7 @@ function OccurrenceItem({
           onSubmit={(e) => {
             e.preventDefault();
             if (editing === "pay") {
-              run(() => completeOccurrence(o.id, amount), `${o.name} marked as ${incoming ? "received" : "paid"}.`, () => setEditing(null));
+              run(() => completeOccurrence(o.id, amount), `${o.name} marked as ${incoming ? "received" : moving ? "moved" : "paid"}.`, () => setEditing(null));
             } else {
               const patch = o.status === "done" ? { amount } : { amount, dueDate };
               run(() => editOccurrence(o.id, patch), "Updated.", () => setEditing(null));
@@ -479,6 +499,7 @@ function ScheduleForm({
   today,
   categories,
   accounts,
+  pots,
   pending,
   onSubmit,
   onCancel,
@@ -487,12 +508,16 @@ function ScheduleForm({
   today: string;
   categories: Category[];
   accounts: Account[];
+  pots: PotOption[];
   pending: boolean;
   onSubmit: (input: ScheduleInput, fromDate: string) => void;
   onCancel: () => void;
 }) {
   const openAccounts = accounts.filter((a) => !a.is_archived || a.id === initial?.account_id);
-  const [direction, setDirection] = useState<"in" | "out">(initial?.direction === "in" ? "in" : "out");
+  const [direction, setDirection] = useState<"in" | "out" | "transfer">(initial?.direction ?? "out");
+  const [target, setTarget] = useState<"pot" | "account">(initial?.direction === "transfer" && !initial.pot_id ? "account" : "pot");
+  const [potId, setPotId] = useState(initial?.pot_id ?? pots[0]?.id ?? "");
+  const [toAccountId, setToAccountId] = useState(initial?.to_account_id ?? "");
   const [name, setName] = useState(initial?.name ?? "");
   const [amount, setAmount] = useState(initial ? String(initial.amount) : "");
   const [kind, setKind] = useState<ScheduleKind>(initial?.kind ?? "debit_order");
@@ -524,7 +549,17 @@ function ScheduleForm({
               direction,
               name,
               amount,
-              kind,
+              // Transfers: the kind follows the target (pot type, or a repayment between accounts).
+              kind:
+                direction === "transfer"
+                  ? target === "account"
+                    ? "scheduled_payment"
+                    : INVESTMENT_POT_TYPES.includes(pots.find((p) => p.id === potId)?.type ?? "")
+                      ? "investment_contribution"
+                      : "savings_contribution"
+                  : kind,
+              potId: direction === "transfer" && target === "pot" ? potId || null : null,
+              toAccountId: direction === "transfer" && target === "account" ? toAccountId || null : null,
               frequency,
               dayOfMonth: usesDay ? Number(dayOfMonth) : null,
               onPayday: frequency === "monthly" || frequency === "annual" ? onPayday : false,
@@ -551,7 +586,7 @@ function ScheduleForm({
         <div className="grid grid-cols-2 gap-3">
           {!initial && (
             <div className="col-span-2 flex p-1 bg-muted/40 dark:bg-white/5 rounded-xl" role="radiogroup" aria-label="Direction">
-              {(["out", "in"] as const).map((d) => (
+              {(["out", "in", "transfer"] as const).map((d) => (
                 <button
                   key={d}
                   type="button"
@@ -563,6 +598,9 @@ function ScheduleForm({
                       setKind("salary");
                       setOnPayday(true);
                       setAutoConfirm(false);
+                    } else if (d === "transfer") {
+                      setOnPayday(false);
+                      setAutoConfirm(true);
                     } else {
                       setKind("debit_order");
                       setOnPayday(false);
@@ -574,25 +612,56 @@ function ScheduleForm({
                     direction === d ? "bg-white dark:bg-[#1a1a2e] shadow-sm text-foreground" : "text-muted-foreground"
                   )}
                 >
-                  {d === "out" ? "Money out" : "Money in"}
+                  {d === "out" ? "Money out" : d === "in" ? "Money in" : "Save / move"}
                 </button>
               ))}
             </div>
           )}
           <label className="space-y-1 col-span-2">
             <span className={labelClass}>Name</span>
-            <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder={direction === "in" ? "e.g. Salary – Acme Ltd" : "e.g. Rent, Netflix, Vodacom contract"} maxLength={60} required autoFocus />
+            <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder={direction === "in" ? "e.g. Salary – Acme Ltd" : direction === "transfer" ? "e.g. Monthly TFSA top-up, Credit card repayment" : "e.g. Rent, Netflix, Vodacom contract"} maxLength={60} required autoFocus />
           </label>
           <label className="space-y-1">
             <span className={labelClass}>{direction === "in" ? "Net amount (ZAR)" : "Amount (ZAR)"}</span>
             <input className={inputClass} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" required />
           </label>
-          <label className="space-y-1">
-            <span className={labelClass}>Type</span>
-            <select className={inputClass} value={kind} onChange={(e) => setKind(e.target.value as ScheduleKind)}>
-              {Object.entries(direction === "in" ? IN_KIND_LABELS : OUT_KIND_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </label>
+          {direction === "transfer" ? (
+            <label className="space-y-1">
+              <span className={labelClass}>Where to</span>
+              <select className={inputClass} value={target} onChange={(e) => setTarget(e.target.value as "pot" | "account")}>
+                <option value="pot">Into a savings / investment pot</option>
+                <option value="account">To another account (e.g. card)</option>
+              </select>
+            </label>
+          ) : (
+            <label className="space-y-1">
+              <span className={labelClass}>Type</span>
+              <select className={inputClass} value={kind} onChange={(e) => setKind(e.target.value as ScheduleKind)}>
+                {Object.entries(direction === "in" ? IN_KIND_LABELS : OUT_KIND_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          )}
+          {direction === "transfer" && target === "pot" && (
+            <label className="space-y-1 col-span-2">
+              <span className={labelClass}>Pot</span>
+              {pots.length === 0 ? (
+                <p className="text-[13px] text-muted-foreground">Create a pot on the Savings page first.</p>
+              ) : (
+                <select className={inputClass} value={potId} onChange={(e) => setPotId(e.target.value)}>
+                  {pots.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              )}
+            </label>
+          )}
+          {direction === "transfer" && target === "account" && (
+            <label className="space-y-1 col-span-2">
+              <span className={labelClass}>To account</span>
+              <select className={inputClass} value={toAccountId} onChange={(e) => setToAccountId(e.target.value)} required>
+                <option value="" disabled>Choose an account</option>
+                {openAccounts.filter((a) => a.id !== accountId).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </label>
+          )}
 
           <label className="space-y-1">
             <span className={labelClass}>Repeats</span>
@@ -644,7 +713,7 @@ function ScheduleForm({
             </label>
           )}
 
-          <label className="space-y-1">
+          {direction !== "transfer" && <label className="space-y-1">
             <span className={labelClass}>Category</span>
             <select className={inputClass} value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
               <option value="">None</option>
@@ -652,9 +721,9 @@ function ScheduleForm({
                 .filter((c) => (!c.is_archived && c.kind !== "income") || c.id === initial?.category_id)
                 .map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
-          </label>
+          </label>}
           <label className="space-y-1">
-            <span className={labelClass}>{direction === "in" ? "Paid into" : "Paid from"}</span>
+            <span className={labelClass}>{direction === "in" ? "Paid into" : direction === "transfer" ? "From account" : "Paid from"}</span>
             <select className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
               {openAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
@@ -662,7 +731,7 @@ function ScheduleForm({
 
           <div className="col-span-2 flex items-center justify-between gap-3">
             <span className="text-[13px] font-medium">
-              {direction === "in" ? "Mark as received automatically on the date" : "Mark as paid automatically on the due date"}
+              {direction === "in" ? "Mark as received automatically on the date" : direction === "transfer" ? "Mark as moved automatically on the date" : "Mark as paid automatically on the due date"}
               <span className="block text-[12px] text-muted-foreground font-normal">
                 {direction === "in" ? "Off: you confirm it (and can enter the payslip) when it lands" : "Off: it waits for you to tick it off"}
               </span>

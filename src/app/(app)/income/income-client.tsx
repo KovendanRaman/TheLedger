@@ -8,6 +8,9 @@ import { Check, ChevronDown, Gift, Loader2, Pencil, Plus, Trash2, Wallet, X } fr
 import {
   allocateWindfall,
   deleteAllocation,
+  deleteAllocationPreset,
+  saveAllocationPreset,
+  type AllocationPresetView,
   deleteIncome,
   markIncomeReceived,
   updateIncome,
@@ -15,7 +18,7 @@ import {
   type IncomeView,
 } from "@/backend/actions/income";
 import { completeOccurrence } from "@/backend/actions/schedules";
-import type { Income, IncomeType, Occurrence, Windfall } from "@/backend/lib/types/database.types";
+import type { Income, IncomeType, Occurrence, PresetSplit, Windfall } from "@/backend/lib/types/database.types";
 import { DEDUCTION_LABELS, type Deductions } from "@/backend/lib/budget";
 import { diffDays } from "@/backend/lib/cycle";
 import { IS_MOCK_MODE } from "@/backend/lib/mock-data";
@@ -63,7 +66,17 @@ function payslipValueOf(i: Income): PayslipValue {
 
 // ─── Page ─────────────────────────────────────────────────────
 
-export function IncomeClient({ view, allocateId }: { view: IncomeView; allocateId: string | null }) {
+export function IncomeClient({
+  view,
+  allocateId,
+  pots = [],
+  presets = [],
+}: {
+  view: IncomeView;
+  allocateId: string | null;
+  pots?: PotOption[];
+  presets?: AllocationPresetView[];
+}) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
@@ -124,6 +137,8 @@ export function IncomeClient({ view, allocateId }: { view: IncomeView; allocateI
                 key={w.income.id}
                 windfall={w}
                 defaultOpen={w.income.id === allocateId}
+                pots={pots}
+                presets={presets}
                 pending={pending}
                 run={run}
               />
@@ -227,28 +242,86 @@ function ConfirmSalary({
 
 // ─── Windfall allocation sheet ────────────────────────────────
 
+type PotOption = { id: string; name: string };
+
+/** Splits `remaining` by percentages; the last part takes any rounding leftover. */
+function splitByPercent(remaining: number, percents: number[]): number[] {
+  const cents = Math.round(remaining * 100);
+  const total = percents.reduce((s, p) => s + p, 0) || 1;
+  const parts = percents.map((p) => Math.floor((cents * p) / total));
+  const used = parts.reduce((s, x) => s + x, 0);
+  if (parts.length > 0) parts[parts.length - 1] += cents - used;
+  return parts.map((c) => c / 100);
+}
+
 function WindfallCard({
   windfall: w,
   defaultOpen,
+  pots,
+  presets,
   pending,
   run,
 }: {
   windfall: Windfall;
   defaultOpen: boolean;
+  pots: PotOption[];
+  presets: AllocationPresetView[];
   pending: boolean;
   run: Run;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [spend, setSpend] = useState("");
   const [aside, setAside] = useState("");
+  const [potAmounts, setPotAmounts] = useState<Record<string, string>>({});
+  const [presetName, setPresetName] = useState("");
+  const [savingPreset, setSavingPreset] = useState(false);
   const remaining = w.remaining;
+  const potName = (id: string | null | undefined) => pots.find((p) => p.id === id)?.name ?? "a pot";
 
-  const fill = (spendShare: number) => {
-    const s = Math.round(remaining * spendShare * 100) / 100;
-    setSpend(s > 0 ? s.toFixed(2) : "");
-    const a = Math.round((remaining - s) * 100) / 100;
-    setAside(a > 0 ? a.toFixed(2) : "");
+  const num = (v: string) => Number(v.replace(",", ".")) || 0;
+  const entered = num(spend) + num(aside) + Object.values(potAmounts).reduce((s, v) => s + num(v), 0);
+  const left = Math.round((remaining - entered) * 100) / 100;
+
+  const reset = () => {
+    setSpend("");
+    setAside("");
+    setPotAmounts({});
   };
+
+  const applyPreset = (preset: AllocationPresetView) => {
+    const usable = preset.splits.filter((s) => s.target !== "pot" || pots.some((p) => p.id === s.potId));
+    const amounts = splitByPercent(remaining, usable.map((s) => s.percent));
+    let sp = 0, as = 0;
+    const pa: Record<string, number> = {};
+    usable.forEach((s, i) => {
+      if (s.target === "spend") sp += amounts[i];
+      else if (s.target === "aside") as += amounts[i];
+      else if (s.potId) pa[s.potId] = (pa[s.potId] ?? 0) + amounts[i];
+    });
+    const fmt = (n: number) => (n > 0 ? n.toFixed(2) : "");
+    setSpend(fmt(sp));
+    setAside(fmt(as));
+    setPotAmounts(Object.fromEntries(Object.entries(pa).map(([k, v]) => [k, fmt(v)])));
+  };
+
+  const currentAsPreset = (): PresetSplit[] => {
+    const parts: { target: PresetSplit["target"]; potId?: string; amount: number }[] = [
+      { target: "spend" as const, amount: num(spend) },
+      { target: "aside" as const, amount: num(aside) },
+      ...Object.entries(potAmounts).map(([potId, v]) => ({ target: "pot" as const, potId, amount: num(v) })),
+    ].filter((p) => p.amount > 0);
+    const total = parts.reduce((s, p) => s + p.amount, 0);
+    const percents = parts.map((p) => Math.round((p.amount / total) * 100));
+    if (percents.length > 0) percents[percents.length - 1] += 100 - percents.reduce((s, x) => s + x, 0);
+    return parts.map((p, i) => ({ target: p.target, potId: p.potId ?? null, percent: percents[i] }));
+  };
+
+  const amountInput = (value: string, onChange: (v: string) => void, label: string) => (
+    <label className="space-y-1">
+      <span className={labelClass}>{label}</span>
+      <input className={cn(inputClass, "font-mono")} inputMode="decimal" placeholder="0.00" value={value} onChange={(e) => onChange(e.target.value)} />
+    </label>
+  );
 
   return (
     <div className={cn(cardClass, "p-4", open && "ring-2 ring-amber-400/40")}>
@@ -272,7 +345,9 @@ function WindfallCard({
           {w.allocations.map((a) => (
             <li key={a.id} className="flex items-center gap-2 text-[12px] text-muted-foreground">
               <span className="font-mono font-semibold text-foreground">{formatCurrency(a.amount)}</span>
-              <span>{a.target === "spend" ? "released to spend" : "kept aside"} on {shortDate(a.date)}</span>
+              <span>
+                {a.target === "spend" ? "released to spend" : a.target === "aside" ? "kept aside" : `moved to ${potName(a.potId)}`} on {shortDate(a.date)}
+              </span>
               <button
                 className="p-1 rounded hover:text-rose-500"
                 aria-label="Remove allocation"
@@ -296,52 +371,90 @@ function WindfallCard({
                 allocateWindfall(w.income.id, [
                   { target: "spend", amount: spend },
                   { target: "aside", amount: aside },
+                  ...Object.entries(potAmounts).map(([potId, amount]) => ({ target: "pot" as const, potId, amount })),
                 ]),
               "Bonus allocated.",
               () => {
                 setOpen(false);
-                setSpend("");
-                setAside("");
+                reset();
               }
             );
           }}
         >
           <div className="flex flex-wrap gap-1.5">
-            {[
-              ["All to spend", 1],
-              ["Half and half", 0.5],
-              ["All aside", 0],
-            ].map(([label, share]) => (
-              <button
-                key={label as string}
-                type="button"
-                onClick={() => fill(share as number)}
-                className="h-8 px-3 rounded-full text-[12px] font-semibold border border-border/60 dark:border-white/10 text-muted-foreground hover:text-foreground hover:border-amber-400"
-              >
-                {label as string}
-              </button>
+            {presets.map((p) => (
+              <span key={p.id} className="flex items-center rounded-full border border-amber-400/60 overflow-hidden">
+                <button type="button" onClick={() => applyPreset(p)} className="h-8 pl-3 pr-2 text-[12px] font-semibold hover:bg-amber-400/10">
+                  {p.name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete preset ${p.name}`}
+                  onClick={() => run(() => deleteAllocationPreset(p.id), "Preset deleted.")}
+                  className="h-8 px-2 text-muted-foreground hover:text-rose-500"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+            <button type="button" onClick={() => { reset(); setSpend(remaining.toFixed(2)); }} className="h-8 px-3 rounded-full text-[12px] font-semibold border border-border/60 dark:border-white/10 text-muted-foreground hover:text-foreground">
+              All to spend
+            </button>
+            <button type="button" onClick={() => { reset(); setAside(remaining.toFixed(2)); }} className="h-8 px-3 rounded-full text-[12px] font-semibold border border-border/60 dark:border-white/10 text-muted-foreground hover:text-foreground">
+              All aside
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {amountInput(spend, setSpend, "Spend this cycle")}
+            {amountInput(aside, setAside, "Keep aside")}
+            {pots.map((p) => (
+              <div key={p.id}>
+                {amountInput(potAmounts[p.id] ?? "", (v) => setPotAmounts((cur) => ({ ...cur, [p.id]: v })), `Into ${p.name}`)}
+              </div>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-3 max-w-md">
-            <label className="space-y-1">
-              <span className={labelClass}>Release to spend this cycle</span>
-              <input className={cn(inputClass, "font-mono")} inputMode="decimal" placeholder="0.00" value={spend} onChange={(e) => setSpend(e.target.value)} />
-            </label>
-            <label className="space-y-1">
-              <span className={labelClass}>Keep aside</span>
-              <input className={cn(inputClass, "font-mono")} inputMode="decimal" placeholder="0.00" value={aside} onChange={(e) => setAside(e.target.value)} />
-            </label>
-          </div>
-          <p className="text-[12px] text-muted-foreground">
-            Only the &quot;spend&quot; part counts towards Safe to Spend. Anything you don&apos;t allocate stays here.
-            Splitting into savings pots is coming with Savings &amp; Investments.
+
+          <p className={cn("text-[12px] font-semibold", left < 0 ? "text-rose-600 dark:text-rose-400" : "text-muted-foreground")}>
+            {left < 0 ? `${formatCurrency(-left)} more than is left` : `${formatCurrency(left)} still to allocate`}
           </p>
-          <div className="flex gap-2">
-            <button type="submit" className={primaryButton} disabled={pending}>
+          <p className="text-[12px] text-muted-foreground">
+            Only the &quot;spend&quot; part counts towards Safe to Spend. Pot amounts move into those pots now.
+            {pots.length === 0 && " Create a pot on the Savings page to split into savings."}
+          </p>
+
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={primaryButton} disabled={pending || left < 0 || entered === 0}>
               {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Save
             </button>
-            <button type="button" className={ghostButton} onClick={() => setOpen(false)}>Cancel</button>
+            <button type="button" className={ghostButton} onClick={() => { setOpen(false); reset(); }}>Cancel</button>
+            {entered > 0 && !savingPreset && (
+              <button type="button" className={ghostButton} onClick={() => setSavingPreset(true)}>Save split as preset</button>
+            )}
           </div>
+
+          {savingPreset && (
+            <div className="flex flex-wrap items-end gap-2 rounded-xl bg-amber-400/10 p-3">
+              <label className="space-y-1">
+                <span className={labelClass}>Preset name</span>
+                <input className={cn(inputClass, "w-48")} value={presetName} onChange={(e) => setPresetName(e.target.value)} placeholder="e.g. 50/30/20" maxLength={40} />
+              </label>
+              <button
+                type="button"
+                className={primaryButton}
+                disabled={pending}
+                onClick={() =>
+                  run(() => saveAllocationPreset(presetName, currentAsPreset()), "Preset saved.", () => {
+                    setSavingPreset(false);
+                    setPresetName("");
+                  })
+                }
+              >
+                Save preset
+              </button>
+              <span className="text-[12px] text-muted-foreground">Saved as percentages, so it works for any bonus.</span>
+            </div>
+          )}
         </form>
       )}
     </div>

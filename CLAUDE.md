@@ -4,7 +4,7 @@ Next.js 15 (App Router) expense tracker: Neon Postgres via Drizzle (neon-http), 
 
 ## Current work: Salary Mode
 
-The roadmap is `docs/SPEC-salary-mode.md`. It is delivered in phases (§9), one session or PR per phase.
+The roadmap is `docs/SPEC-salary-mode.md`. It is delivered in phases (§9), one commit per phase, all on the single branch `feat/salary-mode`, which is PR'd into `main`. Don't create per-phase branches.
 
 - At the start of a phase: read the spec, plan **only that phase**, list the files to change and any migration, then wait for approval before building.
 - Write the pure modules (`src/backend/lib/cycle.ts`, later `budget.ts`) test-first.
@@ -19,6 +19,7 @@ The roadmap is `docs/SPEC-salary-mode.md`. It is delivered in phases (§9), one 
 - **Server actions are public endpoints:** never take a user id as an argument. Shared server-only helpers live in `src/backend/lib/server/` (no `"use server"`).
 - **Schedules:** occurrences are generated lazily by `ensureOccurrences` (`src/backend/lib/server/occurrences.ts`). Child rows point at the occurrence (`transactions.occurrence_id` / `incomes.occurrence_id`, both unique; see `actualInsert`), and spend linked to an occurrence is never counted as variable spend.
 - **Safe to Spend** is computed only in `src/backend/lib/budget.ts` (`computeCycleBudget`). Expected income is reported, never counted; bonuses count only through `income_allocations` with target `spend`.
+- **Transfers are never spending or income.** Pot contributions/withdrawals live in `pot_movements` (signed), moves between accounts in `account_transfers`; neither touches `transactions` or `incomes`. One-off pot movements count as `committed_save` (net of withdrawals); bonus-funded ones (`allocation_id`) and account transfers don't affect Safe to Spend. Pot maths (value, growth, SA tax year, caps, goals) is in `src/backend/lib/pots.ts`.
 - **Budgets** cover variable spending only (transactions with no `occurrence_id`); scheduled payments are already committed. Effective amounts and rollover are worked out on read (`effectiveBudgets` in `budget.ts`, called from `getBudgetView`), never stored. Overrides are keyed by cycle start date. Built-in categories (`user_id` null) are read-only.
 - `incomes.netAmount` maps to the DB column `amount` (deliberately not renamed). `schema.ts` must use relative imports: drizzle-kit doesn't resolve `@/`.
 - **Accounts:** every transaction, income and schedule is tagged with an account via `resolveAccountId`; edits that don't send `account_id` keep the current one.

@@ -346,14 +346,16 @@ export async function getAllowanceDashboardData(): Promise<AllowanceDashboardDat
     baseline: budget.incomeReceived / 100,
     incomeExpected: budget.incomeExpected / 100,
     unallocatedWindfall: unallocatedCents / 100,
-    obligations: (budget.committedOut + budget.committedSave) / 100,
+    obligations: budget.committedOut / 100,
+    saved: budget.committedSave / 100,
     variableSpend: budget.variableSpend / 100,
     cycleStart: cycle.start,
     cycleEnd: addDays(cycle.end, -1),
     daysLeft: left,
     recentTxns: recentRows.map(mapTxn),
     upcoming: occurrenceRows
-      .filter((o) => o.direction === "out" && o.status === "upcoming")
+      // Money going out or into savings; transfers between own accounts don't affect the budget.
+      .filter((o) => (o.direction === "out" || (o.direction === "transfer" && o.potId)) && o.status === "upcoming")
       .map(mapOccurrence),
     incomeToConfirm: occurrenceRows
       .filter((o) => o.direction === "in" && o.status === "upcoming" && o.dueDate <= today)

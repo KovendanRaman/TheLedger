@@ -5,12 +5,15 @@
  *                     + windfall amounts released to spend in the cycle
  *   income_expected = Σ expected income + Σ upcoming incoming occurrences
  *   committed_out   = Σ outgoing occurrences (done + upcoming)
- *   committed_save  = Σ transfer occurrences (done + upcoming)
+ *   committed_save  = Σ pot-transfer occurrences (done + upcoming)
+ *                     + Σ one-off pot movements (contributions − withdrawals)
  *   safe_to_spend   = income_received − committed_out − committed_save − variable_spend
  *   per_day         = safe_to_spend / days_left, floored at 0
  *
  * A confirmed incoming occurrence is represented by its income row, so
- * incoming occurrences only ever contribute to income_expected.
+ * incoming occurrences only ever contribute to income_expected. Transfers
+ * between the user's own accounts are not passed in: they don't change what
+ * can be spent.
  */
 
 import type { Cents } from "./money";
@@ -25,6 +28,11 @@ export interface BudgetInputs {
   occurrences: { cents: Cents; direction: "in" | "out" | "transfer"; status: "upcoming" | "done" | "skipped" }[];
   /** Spending in the cycle not linked to an occurrence. */
   variableSpendCents: Cents;
+  /**
+   * One-off pot movements in the cycle (+ contribution, − withdrawal), not
+   * linked to an occurrence or a bonus allocation. Optional.
+   */
+  potMovementsCents?: Cents[];
   daysLeft: number;
 }
 
@@ -57,9 +65,13 @@ export function computeCycleBudget(input: BudgetInputs): CycleBudget {
   for (const o of input.occurrences) {
     if (o.status === "skipped") continue;
     if (o.direction === "out") committedOut += o.cents;
-    else if (o.direction === "transfer") committedSave += o.cents;
+    else if (o.direction === "transfer") committedSave += o.cents; // into a pot
     else if (o.status === "upcoming") incomeExpected += o.cents;
   }
+
+  // Withdrawals net off against contributions, so taking money out of a pot
+  // raises Safe to Spend.
+  for (const m of input.potMovementsCents ?? []) committedSave += m;
 
   const variableSpend = input.variableSpendCents;
   const safeToSpend = incomeReceived - committedOut - committedSave - variableSpend;
@@ -81,7 +93,7 @@ export function computeCycleBudget(input: BudgetInputs): CycleBudget {
 
 // ─── Windfalls ────────────────────────────────────────────────
 
-export type AllocationTarget = "spend" | "aside";
+export type AllocationTarget = "spend" | "aside" | "pot";
 
 /**
  * Checks a windfall split against what's left of the bonus. Returns an error

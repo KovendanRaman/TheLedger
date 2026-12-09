@@ -11,6 +11,12 @@ import {
   updateAccount,
   type AccountInput,
 } from "@/backend/actions/accounts";
+import {
+  deleteAccountTransfer,
+  getRecentAccountTransfers,
+  type AccountTransferView,
+} from "@/backend/actions/pots";
+import Link from "next/link";
 import type { Account, AccountType } from "@/backend/lib/types/database.types";
 import { IS_MOCK_MODE, MOCK_ACCOUNTS } from "@/backend/lib/mock-data";
 import { cn, formatCurrency } from "@/backend/lib/utils";
@@ -104,8 +110,16 @@ export function AccountsSettings() {
   const [showArchived, setShowArchived] = useState(false);
   const [pending, startTransition] = useTransition();
 
+  const [transfers, setTransfers] = useState<AccountTransferView[]>([]);
+
   async function reload() {
-    setAccounts(IS_MOCK_MODE ? MOCK_ACCOUNTS : await getAccounts());
+    if (IS_MOCK_MODE) {
+      setAccounts(MOCK_ACCOUNTS);
+      return;
+    }
+    const [list, recent] = await Promise.all([getAccounts(), getRecentAccountTransfers(5)]);
+    setAccounts(list);
+    setTransfers(recent);
   }
 
   useEffect(() => {
@@ -222,10 +236,36 @@ export function AccountsSettings() {
               {showArchived ? "Hide archived" : `Show archived (${archivedCount})`}
             </button>
           )}
+          {transfers.length > 0 && (
+            <div className="pt-2">
+              <p className="text-[12px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Recent transfers</p>
+              <ul className="divide-y divide-border/30 dark:divide-white/5">
+                {transfers.map((t) => (
+                  <li key={t.id} className="flex items-center gap-2 py-2 text-[13px]">
+                    <span className="text-muted-foreground w-14 flex-shrink-0">{t.date.slice(8, 10)}/{t.date.slice(5, 7)}</span>
+                    <span className="flex-1 truncate">
+                      {t.fromName} → {t.toName}
+                      {t.scheduled && <span className="text-muted-foreground"> · scheduled</span>}
+                    </span>
+                    <span className="font-mono font-semibold">{formatCurrency(t.amount)}</span>
+                    <button
+                      aria-label="Delete transfer"
+                      className="p-1 text-muted-foreground hover:text-rose-500"
+                      disabled={pending}
+                      onClick={() => run(() => deleteAccountTransfer(t.id), "Transfer deleted.")}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className="text-[12px] text-muted-foreground pt-1">
-            Balance = opening balance + income − spending logged to the account. Moving money
-            between accounts (like paying off a card) is coming soon; until then, don&apos;t log a
-            card repayment as an expense, or it will be counted twice.
+            Balance = opening balance + income − spending − money moved into pots ± transfers.
+            Paying off a card? Use{" "}
+            <Link href="/add" className="font-semibold text-primary hover:underline">Add → Transfer</Link>, not an
+            expense: the card spending was already counted when you made it.
           </p>
         </div>
       )}

@@ -3,13 +3,21 @@
 import { and, asc, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/backend/lib/db";
-import { incomeAllocations, incomes, scheduleOccurrences } from "@/backend/lib/db/schema";
+import type { BatchItem } from "drizzle-orm/batch";
+import {
+  allocationPresets,
+  incomeAllocations,
+  incomes,
+  potMovements,
+  scheduleOccurrences,
+} from "@/backend/lib/db/schema";
 import { requireUserId } from "@/backend/lib/server/session";
 import { resolveAccountId } from "@/backend/lib/server/accounts";
 import {
   ensureOccurrences,
   getCycleSettings,
   getOccurrencesBetween,
+  resolvePotId,
 } from "@/backend/lib/server/occurrences";
 import { getCycleOffset, parseISODate, todayISO, type ISODate } from "@/backend/lib/cycle";
 import { fromCents, parseAmountInput, toCents } from "@/backend/lib/money";
@@ -25,6 +33,7 @@ import type {
   IncomeStatus,
   IncomeType,
   Occurrence,
+  PresetSplit,
   Windfall,
 } from "@/backend/lib/types/database.types";
 
@@ -181,7 +190,7 @@ export async function getIncomeView(): Promise<IncomeView> {
     .map((b) => {
       const allocations: IncomeAllocation[] = allocationRows
         .filter((a) => a.incomeId === b.id)
-        .map((a) => ({ id: a.id, target: a.target, amount: Number(a.amount), date: a.date }));
+        .map((a) => ({ id: a.id, target: a.target, potId: a.potId, amount: Number(a.amount), date: a.date }));
       const allocatedCents = allocations.reduce((s, a) => s + toCents(a.amount), 0);
       return {
         income: mapIncome(b),
@@ -361,11 +370,12 @@ export async function deleteIncome(id: string): Promise<Result> {
 
 /**
  * Splits a received bonus. "spend" parts count towards Safe to Spend in the
- * cycle of today's date; "aside" parts are kept out of it.
+ * cycle of today's date; "aside" parts are kept out of it; "pot" parts move
+ * into a savings/investment pot (a pot movement from the bonus's account).
  */
 export async function allocateWindfall(
   incomeId: string,
-  splits: { target: AllocationTarget; amount: string }[]
+  splits: { target: AllocationTarget; amount: string; potId?: string | null }[]
 ): Promise<Result> {
   try {
     const userId = await requireUserId();
@@ -373,14 +383,18 @@ export async function allocateWindfall(
     if (!WINDFALL_TYPES.includes(income.type)) throw new Error("Only bonuses are allocated.");
     if (income.status !== "received") throw new Error("Mark the bonus as received first.");
 
-    const parsed = splits
-      .filter((s) => s.amount.trim() !== "")
-      .map((s) => {
-        if (s.target !== "spend" && s.target !== "aside") throw new Error("Invalid allocation.");
-        const cents = parseAmountInput(s.amount);
-        if (cents === null) throw new Error("Each amount must be greater than zero.");
-        return { target: s.target, cents };
+    const parsed: { target: AllocationTarget; cents: number; potId: string | null }[] = [];
+    for (const s of splits) {
+      if (s.amount.trim() === "") continue;
+      if (!["spend", "aside", "pot"].includes(s.target)) throw new Error("Invalid allocation.");
+      const cents = parseAmountInput(s.amount);
+      if (cents === null) throw new Error("Each amount must be greater than zero.");
+      parsed.push({
+        target: s.target,
+        cents,
+        potId: s.target === "pot" ? await resolvePotId(userId, s.potId) : null,
       });
+    }
 
     const existing = await db
       .select({ amount: incomeAllocations.amount })
@@ -392,13 +406,98 @@ export async function allocateWindfall(
     if (error) throw new Error(error);
 
     const date = todayISO();
-    await db.insert(incomeAllocations).values(
-      parsed.map((p) => ({ userId, incomeId, target: p.target, amount: fromCents(p.cents), date }))
-    );
+    const writes: BatchItem<"pg">[] = [];
+    for (const p of parsed) {
+      const allocationId = crypto.randomUUID();
+      writes.push(
+        db.insert(incomeAllocations).values({
+          id: allocationId,
+          userId,
+          incomeId,
+          target: p.target,
+          potId: p.potId,
+          amount: fromCents(p.cents),
+          date,
+        })
+      );
+      if (p.potId) {
+        writes.push(
+          db.insert(potMovements).values({
+            userId,
+            potId: p.potId,
+            amount: fromCents(p.cents),
+            accountId: income.accountId,
+            date,
+            note: income.source,
+            allocationId,
+          })
+        );
+      }
+    }
+    await db.batch(writes as [BatchItem<"pg">, ...BatchItem<"pg">[]]);
     revalidate();
+    revalidatePath("/pots");
     return {};
   } catch (err) {
     return fail(err, "Could not allocate.");
+  }
+}
+
+// ─── Allocation presets ───────────────────────────────────────
+
+export interface AllocationPresetView {
+  id: string;
+  name: string;
+  splits: PresetSplit[];
+}
+
+export async function getAllocationPresets(): Promise<AllocationPresetView[]> {
+  const userId = await requireUserId();
+  const rows = await db
+    .select()
+    .from(allocationPresets)
+    .where(eq(allocationPresets.userId, userId))
+    .orderBy(asc(allocationPresets.createdAt));
+  return rows.map((r) => ({ id: r.id, name: r.name, splits: r.splits }));
+}
+
+/** Saves a reusable bonus split. Percentages must add up to 100. */
+export async function saveAllocationPreset(name: string, splits: PresetSplit[]): Promise<Result> {
+  try {
+    const userId = await requireUserId();
+    const n = name.trim();
+    if (!n) throw new Error("Give the preset a name.");
+    if (n.length > 40) throw new Error("Name is too long (max 40 characters).");
+    const clean: PresetSplit[] = [];
+    for (const s of splits) {
+      if (!s.percent) continue;
+      if (!["spend", "aside", "pot"].includes(s.target)) throw new Error("Invalid split.");
+      if (!Number.isInteger(s.percent) || s.percent < 0 || s.percent > 100) {
+        throw new Error("Use whole percentages from 0 to 100.");
+      }
+      clean.push({
+        target: s.target,
+        potId: s.target === "pot" ? await resolvePotId(userId, s.potId) : null,
+        percent: s.percent,
+      });
+    }
+    if (clean.reduce((t, s) => t + s.percent, 0) !== 100) throw new Error("The percentages must add up to 100.");
+    await db.insert(allocationPresets).values({ userId, name: n, splits: clean });
+    revalidate();
+    return {};
+  } catch (err) {
+    return fail(err, "Could not save the preset.");
+  }
+}
+
+export async function deleteAllocationPreset(id: string): Promise<Result> {
+  try {
+    const userId = await requireUserId();
+    await db.delete(allocationPresets).where(and(eq(allocationPresets.id, id), eq(allocationPresets.userId, userId)));
+    revalidate();
+    return {};
+  } catch (err) {
+    return fail(err, "Could not delete the preset.");
   }
 }
 

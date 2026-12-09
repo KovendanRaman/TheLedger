@@ -289,19 +289,19 @@ export const MOCK_SCHEDULES: Schedule[] = [
     id: "sch-001", name: "Rent", amount: 4500, direction: "out", kind: "debit_order",
     frequency: "monthly", day_of_month: 1, on_payday: false, month: null, weekday: null,
     start_date: "2026-01-01", end_date: null, is_active: true, category_id: "cat-7",
-    account_id: "acc-001", auto_confirm: true, amount_is_estimate: false,
+    account_id: "acc-001", pot_id: null, to_account_id: null, auto_confirm: true, amount_is_estimate: false,
   },
   {
     id: "sch-002", name: "Spotify", amount: 69.99, direction: "out", kind: "subscription",
     frequency: "monthly", day_of_month: 10, on_payday: false, month: null, weekday: null,
     start_date: "2026-01-01", end_date: null, is_active: true, category_id: "cat-8",
-    account_id: "acc-002", auto_confirm: true, amount_is_estimate: false,
+    account_id: "acc-002", pot_id: null, to_account_id: null, auto_confirm: true, amount_is_estimate: false,
   },
   {
     id: "sch-003", name: "Electricity", amount: 600, direction: "out", kind: "debit_order",
     frequency: "monthly", day_of_month: 15, on_payday: false, month: null, weekday: null,
     start_date: "2026-01-01", end_date: null, is_active: true, category_id: "cat-9",
-    account_id: "acc-001", auto_confirm: false, amount_is_estimate: true,
+    account_id: "acc-001", pot_id: null, to_account_id: null, auto_confirm: false, amount_is_estimate: true,
   },
 ];
 
@@ -430,4 +430,44 @@ export function getMockBudgetView(): import("@/backend/actions/budgets").BudgetV
     };
   });
   return { today, cycles, categories };
+}
+
+// ─── Mock Pots ────────────────────────────────────────────────
+
+export const MOCK_POT_OPTIONS = [
+  { id: "pot-emergency", name: "Emergency fund", type: "emergency" as const },
+  { id: "pot-tfsa", name: "TFSA – EasyEquities", type: "tfsa" as const },
+];
+
+/** Two pots for mock mode: an emergency fund with a goal and a TFSA near its cap. */
+export function getMockPotsView(): import("@/backend/actions/pots").PotsView {
+  const today = todayISO();
+  const ty = { start: `${today.slice(0, 4)}-03-01`, end: `${Number(today.slice(0, 4)) + 1}-03-01`, label: "2026/27" };
+  return {
+    today,
+    taxYear: ty,
+    totalValue: 18500 + 41250,
+    pots: [
+      {
+        id: "pot-emergency", name: "Emergency fund", type: "emergency", targetAmount: 30000,
+        targetDate: `${Number(today.slice(0, 4)) + 1}-06-30`, openingBalance: 10000, annualCap: null,
+        isArchived: false, value: 18500, book: 18500, netContributions: 8500, growth: 0, valuedOn: null,
+        taxYearContributions: 9000, capStatus: null,
+        goal: { status: "needed", remaining: 11500, months: 7, perMonth: 1642.86 },
+        movements: [
+          { id: "m1", amount: 1500, date: today, note: "Monthly saving", accountId: "acc-001", source: "schedule" },
+          { id: "m2", amount: -500, date: today, note: "Car service", accountId: "acc-001", source: "manual" },
+        ],
+        valuations: [],
+      },
+      {
+        id: "pot-tfsa", name: "TFSA – EasyEquities", type: "tfsa", targetAmount: null, targetDate: null,
+        openingBalance: 5000, annualCap: 36000, isArchived: false, value: 41250, book: 35000,
+        netContributions: 30000, growth: 6250, valuedOn: today, taxYearContributions: 30000, capStatus: "warn",
+        goal: { status: "no_target" },
+        movements: [{ id: "m3", amount: 5000, date: today, note: "Year-end bonus", accountId: "acc-001", source: "bonus" }],
+        valuations: [{ id: "v1", value: 41250, date: today }],
+      },
+    ],
+  };
 }

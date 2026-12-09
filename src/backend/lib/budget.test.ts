@@ -279,3 +279,41 @@ describe("unallocatedCents", () => {
     expect(unallocatedCents(1_000_000, 900_000, [300_000])).toBe(-200_000);
   });
 });
+
+describe("pot movements", () => {
+  it("counts one-off contributions as saved, net of withdrawals", () => {
+    const b = computeCycleBudget(
+      inputs({
+        incomes: [{ cents: 1_000_000, status: "received", isWindfall: false }],
+        potMovementsCents: [200_000, -50_000],
+      })
+    );
+    expect(b.committedSave).toBe(150_000);
+    expect(b.safeToSpend).toBe(850_000);
+  });
+
+  it("lets a withdrawal raise Safe to Spend", () => {
+    const b = computeCycleBudget(
+      inputs({
+        incomes: [{ cents: 100_000, status: "received", isWindfall: false }],
+        potMovementsCents: [-200_000],
+        variableSpendCents: 250_000,
+      })
+    );
+    expect(b.safeToSpend).toBe(50_000);
+  });
+
+  it("keeps pot transfers out of variable spend", () => {
+    const b = computeCycleBudget(
+      inputs({
+        incomes: [{ cents: 1_000_000, status: "received", isWindfall: false }],
+        occurrences: [{ cents: 300_000, direction: "transfer", status: "done" }],
+        potMovementsCents: [100_000],
+        variableSpendCents: 50_000,
+      })
+    );
+    expect(b.variableSpend).toBe(50_000);
+    expect(b.committedOut).toBe(0);
+    expect(b.committedSave).toBe(400_000);
+  });
+});
