@@ -196,7 +196,7 @@ export default function AnalyticsPage() {
           setAllTxns(MOCK_TRANSACTIONS);
           setCategories(MOCK_CATEGORIES);
           setAllIncomes([
-             { id: "inc1", amount: 2500, source: "Allowance", date: new Date().toISOString(), is_recurring: true }
+             { id: "inc1", amount: 2500, source: "Allowance", type: "other" as const, date: new Date().toISOString().slice(0, 10) }
           ]);
           setLoading(false);
         }
@@ -240,7 +240,6 @@ export default function AnalyticsPage() {
   const filteredIncomes = useMemo(() => {
     const now = new Date();
     return allIncomes.filter(i => {
-       if (i.is_recurring) return true;
        const dateStr = i.date || new Date().toISOString();
        if (period === "month") return isSameMonth(parseISO(dateStr), now);
        if (period === "year") {
@@ -274,17 +273,10 @@ export default function AnalyticsPage() {
 
     const trueTotalSpend = totalSpend;
 
+    // Income is what was actually received in the period (salary and other
+    // recurring income are real rows created by their schedules).
     let totalIncome = 0;
-    for (const inc of filteredIncomes) {
-       if (inc.is_recurring) {
-          if (period === "month") totalIncome += inc.amount;
-          if (period === "year") totalIncome += inc.amount * 12;
-          if (period === "all") totalIncome += inc.amount * 6;
-          if (period === "custom") totalIncome += inc.amount * (customDays / 30);
-       } else {
-          totalIncome += inc.amount;
-       }
-    }
+    for (const inc of filteredIncomes) totalIncome += inc.amount;
 
     // Days in selected period
     const now = new Date();
@@ -332,19 +324,12 @@ export default function AnalyticsPage() {
 
     // Incomes
     filteredIncomes.forEach((i) => {
-      if (i.is_recurring) return; // Ignore recurring in the bar chart individual buckets for now to avoid complexity
       const dateStr = i.date || new Date().toISOString();
       const key = dateStr.substring(0, 7);
       if (!buckets[key]) {
          buckets[key] = { label: format(parseISO(dateStr), "MMM yy"), personal: 0, billable: 0, totalSpend: 0, totalIncome: 0 };
       }
       buckets[key].totalIncome += i.amount;
-    });
-
-    // Add recurring base to all buckets
-    const recIncomeSum = filteredIncomes.filter(i => i.is_recurring).reduce((s, i) => s + i.amount, 0);
-    Object.values(buckets).forEach(b => {
-      b.totalIncome += recIncomeSum;
     });
 
     return Object.entries(buckets)

@@ -6,7 +6,7 @@ import { CategoryBadge } from "@/frontend/components/category-badge";
 import { CategoryIcon } from "@/frontend/components/category-icon";
 import { AnimatedCounter } from "@/frontend/components/animated-counter";
 import type { AllowanceDashboardData } from "@/backend/lib/types/database.types";
-import { CalendarDays, TrendingDown, ShieldCheck, Wallet, ArrowRight } from "lucide-react";
+import { CalendarDays, TrendingDown, ShieldCheck, Wallet, ArrowRight, Gift, BadgeCheck } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/backend/lib/utils";
 import { diffDays, todayISO } from "@/backend/lib/cycle";
@@ -18,6 +18,10 @@ interface Props {
 export function AllowanceDashboard({ data }: Props) {
   const {
     safeToSpend,
+    perDay,
+    incomeExpected,
+    unallocatedWindfall,
+    incomeToConfirm,
     baseline,
     obligations,
     variableSpend,
@@ -82,8 +86,15 @@ export function AllowanceDashboard({ data }: Props) {
           />
         </p>
         <p className="text-white/60 text-[13px] font-medium mt-1">
-          {isNegative ? "You've exceeded your budget this cycle" : "remaining this cycle"}
+          {isNegative
+            ? "You've exceeded your budget this cycle"
+            : `about ${formatCurrency(perDay)} a day for ${daysLeft} day${daysLeft !== 1 ? "s" : ""}`}
         </p>
+        {incomeExpected > 0 && (
+          <p className="text-white/70 text-[12px] font-semibold mt-2">
+            + {formatCurrency(incomeExpected)} expected, not counted until it lands
+          </p>
+        )}
 
         {/* Runway bar */}
         <div className="mt-5">
@@ -99,6 +110,36 @@ export function AllowanceDashboard({ data }: Props) {
           </div>
         </div>
       </div>
+
+      {/* ── Prompts ─────────────────────────────────────────── */}
+      {incomeToConfirm.length > 0 && (
+        <Link
+          href="/income"
+          className="flex items-center gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 hover:bg-emerald-500/15 transition-colors"
+        >
+          <BadgeCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
+          <div className="flex-1 min-w-0">
+            <p className="text-[14px] font-bold text-foreground truncate">
+              {incomeToConfirm.length === 1 ? `${incomeToConfirm[0].name} is due` : `${incomeToConfirm.length} payments due in`}
+            </p>
+            <p className="text-[12px] text-muted-foreground">Confirm it to count it in Safe to Spend</p>
+          </div>
+          <ArrowRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+        </Link>
+      )}
+      {unallocatedWindfall > 0 && (
+        <Link
+          href="/income"
+          className="flex items-center gap-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 hover:bg-amber-400/15 transition-colors"
+        >
+          <Gift className="h-5 w-5 text-amber-500 flex-shrink-0" />
+          <div className="flex-1 min-w-0">
+            <p className="text-[14px] font-bold text-foreground">{formatCurrency(unallocatedWindfall)} bonus not yet given a job</p>
+            <p className="text-[12px] text-muted-foreground">Decide how much to spend and how much to keep aside</p>
+          </div>
+          <ArrowRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+        </Link>
+      )}
 
       {/* ── Stats Row ───────────────────────────────────────── */}
       <div className="grid grid-cols-3 gap-3">

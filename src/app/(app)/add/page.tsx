@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { addTransaction } from "@/backend/actions/transactions";
 import { getCategories } from "@/backend/actions/data";
-import { addIncome } from "@/backend/actions/allowance";
+import { logIncome } from "@/backend/actions/income";
+import { EMPTY_PAYSLIP, PayslipFields, toPayslipInput, type PayslipValue } from "@/frontend/components/payslip-fields";
 import { todayISO } from "@/backend/lib/cycle";
 import { AccountSelect, useAccounts } from "@/frontend/components/account-select";
 import { Button } from "@/frontend/components/ui/button";
@@ -21,12 +22,22 @@ import {
 } from "@/frontend/components/ui/select";
 import { BottomNav } from "@/frontend/components/bottom-nav";
 import { PageTransition } from "@/frontend/components/page-transition";
-import type { Category } from "@/backend/lib/types/database.types";
+import type { Category, IncomeType } from "@/backend/lib/types/database.types";
 import { IS_MOCK_MODE, MOCK_CATEGORIES } from "@/backend/lib/mock-data";
 import { ChevronLeft, Receipt, Loader2, PlusCircle, ArrowDownCircle, ArrowUpCircle } from "lucide-react";
 import Link from "next/link";
 import { useAppMode } from "@/frontend/components/app-mode-provider";
 import { cn } from "@/backend/lib/utils";
+
+const INCOME_TYPE_OPTIONS: [IncomeType, string][] = [
+  ["salary", "Salary"],
+  ["bonus", "Bonus"],
+  ["side", "Side income"],
+  ["interest", "Interest"],
+  ["gift", "Gift"],
+  ["refund", "Refund"],
+  ["other", "Other"],
+];
 
 export default function AddTransactionPage() {
   const router = useRouter();
@@ -48,7 +59,9 @@ export default function AddTransactionPage() {
   // Income State
   const [incAmount, setIncAmount] = useState("");
   const [incSource, setIncSource] = useState("");
-  const [incRecurring, setIncRecurring] = useState(false);
+  const [incType, setIncType] = useState<IncomeType>("other");
+  const [incReceived, setIncReceived] = useState(true);
+  const [payslip, setPayslip] = useState<PayslipValue>(EMPTY_PAYSLIP);
   const [incDate, setIncDate] = useState(todayISO());
 
   useEffect(() => {
@@ -92,13 +105,6 @@ export default function AddTransactionPage() {
 
   async function handleIncomeSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const fd = new FormData();
-    fd.append("amount", incAmount);
-    fd.append("source", incSource);
-    fd.append("is_recurring", String(incRecurring));
-    fd.append("date", incDate);
-    if (accountId) fd.append("account_id", accountId);
-
     startTransition(async () => {
       try {
         const incomeStyle = { borderLeft: "3px solid #10b981" };
@@ -107,16 +113,26 @@ export default function AddTransactionPage() {
             router.push("/dashboard");
             return;
         }
-        const { error } = await addIncome(fd);
+        const { error, id } = await logIncome({
+          amount: incAmount,
+          source: incSource,
+          type: incType,
+          status: incReceived ? "received" : "expected",
+          date: incDate,
+          accountId: accountId || null,
+          payslip: incType === "salary" ? toPayslipInput(payslip) : null,
+        });
         if (error) {
             toast.error(error);
             return;
         }
-        toast.success("Income recorded", {
-          description: `R${parseFloat(incAmount).toFixed(2)} · ${incSource}${incRecurring ? " · Recurring" : ""}`,
+        toast.success(incReceived ? "Income recorded" : "Expected income added", {
+          description: `R${parseFloat(incAmount).toFixed(2)} · ${incSource}`,
           style: incomeStyle,
         });
-        router.push("/dashboard");
+        // A received bonus goes straight to the allocation sheet.
+        if (incType === "bonus" && incReceived && id) router.push(`/income?allocate=${id}`);
+        else router.push("/dashboard");
       } catch (err: unknown) {
         toast.error(err instanceof Error ? err.message : "Something went wrong");
       }
@@ -342,25 +358,53 @@ export default function AddTransactionPage() {
             />
           </div>
 
+          <div className="space-y-2">
+            <Label htmlFor="incType" className="text-muted-foreground font-semibold uppercase text-xs tracking-wider">Type</Label>
+            <Select value={incType} onValueChange={(v) => setIncType(v as IncomeType)}>
+              <SelectTrigger id="incType" className="h-14 bg-white dark:bg-[#1a1a2e] border-none shadow-[0_2px_10px_rgb(0,0,0,0.03)] rounded-[1rem] focus:ring-2 focus:ring-emerald-500/20 px-4 font-medium text-[15px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="rounded-[1rem] shadow-xl border-border/50">
+                {INCOME_TYPE_OPTIONS.map(([value, label]) => (
+                  <SelectItem key={value} value={value} className="py-2.5">{label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {incType === "bonus" && (
+              <p className="text-[12px] text-muted-foreground">
+                Bonuses aren&apos;t counted in Safe to Spend until you decide what to do with them.
+              </p>
+            )}
+          </div>
+
           <label
-            htmlFor="incRecurring"
-            className="flex items-center justify-between p-4 mt-2 rounded-[1.25rem] border border-border/50 dark:border-white/10 bg-white dark:bg-[#1a1a2e] shadow-sm cursor-pointer select-none"
+            htmlFor="incReceived"
+            className="flex items-center justify-between p-4 rounded-[1.25rem] border border-border/50 dark:border-white/10 bg-white dark:bg-[#1a1a2e] shadow-sm cursor-pointer select-none"
           >
             <div className="flex items-center gap-4">
               <div className="p-2.5 rounded-xl bg-emerald-500/10">
                 <ArrowUpCircle className="h-5 w-5 text-emerald-500" />
               </div>
               <div>
-                <p className="text-[15px] font-bold text-foreground">Recurring Income</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Expect this amount every month</p>
+                <p className="text-[15px] font-bold text-foreground">Already received</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Off: it&apos;s expected and won&apos;t count until it lands</p>
               </div>
             </div>
-            <Switch
-              id="incRecurring"
-              checked={incRecurring}
-              onCheckedChange={setIncRecurring}
-            />
+            <Switch id="incReceived" checked={incReceived} onCheckedChange={setIncReceived} />
           </label>
+
+          {incType === "salary" && (
+            <details className="rounded-[1.25rem] border border-border/50 dark:border-white/10 bg-white dark:bg-[#1a1a2e] p-4">
+              <summary className="text-[14px] font-bold cursor-pointer">Payslip details (optional)</summary>
+              <div className="pt-4">
+                <PayslipFields value={payslip} onChange={setPayslip} net={incAmount} />
+              </div>
+            </details>
+          )}
+
+          <p className="text-[12px] text-muted-foreground">
+            Paid every month? <Link href="/schedule" className="font-semibold text-emerald-600 dark:text-emerald-400 underline-offset-2 hover:underline">Set it up as a schedule</Link> instead.
+          </p>
 
           <Button
             type="submit"

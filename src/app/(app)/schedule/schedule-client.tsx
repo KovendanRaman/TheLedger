@@ -39,12 +39,21 @@ import { Switch } from "@/frontend/components/ui/switch";
 
 type Result = { error?: string };
 
-const KIND_LABELS: Partial<Record<ScheduleKind, string>> = {
+const OUT_KIND_LABELS: Partial<Record<ScheduleKind, string>> = {
   debit_order: "Debit order",
   subscription: "Subscription",
   scheduled_payment: "Scheduled payment",
   other: "Other",
 };
+
+const IN_KIND_LABELS: Partial<Record<ScheduleKind, string>> = {
+  salary: "Salary",
+  other: "Other income",
+};
+
+function kindLabel(s: { kind: ScheduleKind; direction: string }) {
+  return (s.direction === "in" ? IN_KIND_LABELS : OUT_KIND_LABELS)[s.kind] ?? s.kind;
+}
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -109,6 +118,7 @@ export function ScheduleClient({
     let paid = 0;
     let due = 0;
     for (const o of cycle.occurrences) {
+      if (o.direction !== "out") continue;
       if (o.status === "done") paid += o.actual_amount ?? o.expected_amount;
       if (o.status === "upcoming") due += o.expected_amount;
     }
@@ -125,7 +135,7 @@ export function ScheduleClient({
       <div className="flex items-end justify-between gap-4 px-5 md:px-10 pt-14 pb-6">
         <div>
           <h1 className="text-[28px] font-bold tracking-tight">Schedule</h1>
-          <p className="text-[14px] text-muted-foreground mt-0.5">Debit orders, subscriptions and other planned payments</p>
+          <p className="text-[14px] text-muted-foreground mt-0.5">Salary, debit orders and other planned money in and out</p>
         </div>
         <button
           onClick={() => setForm({ mode: "new" })}
@@ -244,7 +254,8 @@ function OccurrenceItem({
   const amountShown = o.status === "done" ? (o.actual_amount ?? o.expected_amount) : o.expected_amount;
 
   let status: { label: string; className: string };
-  if (o.status === "done") status = { label: "Paid", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" };
+  const incoming = o.direction === "in";
+  if (o.status === "done") status = { label: incoming ? "Received" : "Paid", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" };
   else if (o.status === "skipped") status = { label: "Skipped", className: "bg-muted text-muted-foreground" };
   else if (days < 0) status = { label: `${-days}d overdue`, className: "bg-rose-500/10 text-rose-600 dark:text-rose-400" };
   else if (days === 0) status = { label: "Due today", className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" };
@@ -269,7 +280,8 @@ function OccurrenceItem({
             {o.due_date !== o.scheduled_date && <span className="text-[11px] text-muted-foreground">· moved from {shortDate(o.scheduled_date)}</span>}
           </div>
         </div>
-        <p className={cn("text-[14px] font-bold font-mono flex-shrink-0", o.status === "skipped" && "line-through")}>
+        <p className={cn("text-[14px] font-bold font-mono flex-shrink-0", o.status === "skipped" && "line-through", incoming && "text-emerald-600 dark:text-emerald-400")}>
+          {incoming ? "+" : ""}
           {o.amount_is_estimate && o.status !== "done" ? "~" : ""}
           {formatCurrency(amountShown)}
         </p>
@@ -280,7 +292,7 @@ function OccurrenceItem({
         <div className="flex flex-wrap gap-1.5 mt-3 pl-14">
           {o.status === "upcoming" && (
             <>
-              <ActionButton icon={Check} label="Mark paid" onClick={() => setEditing("pay")} disabled={pending} primary />
+              <ActionButton icon={Check} label={incoming ? "Mark received" : "Mark paid"} onClick={() => setEditing("pay")} disabled={pending} primary />
               <ActionButton icon={Pencil} label="Change this one" onClick={() => setEditing("edit")} disabled={pending} />
               <ActionButton icon={CircleSlash} label="Skip" onClick={() => run(() => skipOccurrence(o.id), `${o.name} skipped.`)} disabled={pending} />
             </>
@@ -289,9 +301,9 @@ function OccurrenceItem({
             <>
               <ActionButton icon={Pencil} label="Edit amount" onClick={() => setEditing("edit")} disabled={pending} />
               {!(o.auto_confirm && o.due_date <= today) && (
-                <ActionButton icon={RotateCcw} label="Undo" onClick={() => run(() => reopenOccurrence(o.id), "Marked as not paid.")} disabled={pending} />
+                <ActionButton icon={RotateCcw} label="Undo" onClick={() => run(() => reopenOccurrence(o.id), incoming ? "Marked as not received." : "Marked as not paid.")} disabled={pending} />
               )}
-              <ActionButton icon={CircleSlash} label="Didn't happen" onClick={() => run(() => skipOccurrence(o.id), `${o.name} skipped and its transaction removed.`)} disabled={pending} />
+              <ActionButton icon={CircleSlash} label="Didn't happen" onClick={() => run(() => skipOccurrence(o.id), `${o.name} skipped and its ${incoming ? "income" : "transaction"} removed.`)} disabled={pending} />
             </>
           )}
           {o.status === "skipped" && !(o.auto_confirm && o.due_date <= today) && (
@@ -306,7 +318,7 @@ function OccurrenceItem({
           onSubmit={(e) => {
             e.preventDefault();
             if (editing === "pay") {
-              run(() => completeOccurrence(o.id, amount), `${o.name} marked as paid.`, () => setEditing(null));
+              run(() => completeOccurrence(o.id, amount), `${o.name} marked as ${incoming ? "received" : "paid"}.`, () => setEditing(null));
             } else {
               const patch = o.status === "done" ? { amount } : { amount, dueDate };
               run(() => editOccurrence(o.id, patch), "Updated.", () => setEditing(null));
@@ -314,7 +326,7 @@ function OccurrenceItem({
           }}
         >
           <label className="space-y-1">
-            <span className={labelClass}>{editing === "pay" ? "Amount paid" : "Amount"}</span>
+            <span className={labelClass}>{editing === "pay" ? (incoming ? "Amount received (net)" : "Amount paid") : "Amount"}</span>
             <input className={cn(inputClass, "w-32")} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
           </label>
           {editing === "edit" && o.status === "upcoming" && (
@@ -398,15 +410,16 @@ function ScheduleItem({
         <div className="flex-1 min-w-0">
           <p className="text-[14px] font-bold truncate">{s.name}</p>
           <p className="text-[12px] text-muted-foreground">
-            {describeRule(ruleOf(s))} · {KIND_LABELS[s.kind] ?? s.kind}
+            {describeRule(ruleOf(s))} · {kindLabel(s)}
           </p>
           <p className="text-[12px] text-muted-foreground">
-            {[accountName, s.auto_confirm ? "pays automatically" : "tick off by hand", s.amount_is_estimate ? "estimate" : null, state]
+            {[accountName, s.auto_confirm ? "confirms automatically" : "tick off by hand", s.amount_is_estimate ? "estimate" : null, state]
               .filter(Boolean)
               .join(" · ")}
           </p>
         </div>
-        <p className="text-[14px] font-bold font-mono flex-shrink-0">
+        <p className={cn("text-[14px] font-bold font-mono flex-shrink-0", s.direction === "in" && "text-emerald-600 dark:text-emerald-400")}>
+          {s.direction === "in" ? "+" : ""}
           {s.amount_is_estimate ? "~" : ""}
           {formatCurrency(s.amount)}
         </p>
@@ -446,7 +459,7 @@ function ScheduleItem({
       {mode === "delete" && (
         <div className="mt-3 rounded-xl bg-rose-500/10 p-3 space-y-2">
           <p className="text-[13px] font-medium text-foreground">
-            Delete {s.name}? Upcoming payments are removed. Ones already paid stay as normal transactions.
+            Delete {s.name}? Upcoming entries are removed. Ones already confirmed stay as normal {s.direction === "in" ? "income" : "transactions"}.
             To keep its history in the schedule, use End instead.
           </p>
           <div className="flex gap-2">
@@ -479,6 +492,7 @@ function ScheduleForm({
   onCancel: () => void;
 }) {
   const openAccounts = accounts.filter((a) => !a.is_archived || a.id === initial?.account_id);
+  const [direction, setDirection] = useState<"in" | "out">(initial?.direction === "in" ? "in" : "out");
   const [name, setName] = useState(initial?.name ?? "");
   const [amount, setAmount] = useState(initial ? String(initial.amount) : "");
   const [kind, setKind] = useState<ScheduleKind>(initial?.kind ?? "debit_order");
@@ -507,6 +521,7 @@ function ScheduleForm({
           e.preventDefault();
           onSubmit(
             {
+              direction,
               name,
               amount,
               kind,
@@ -534,18 +549,48 @@ function ScheduleForm({
         </div>
 
         <div className="grid grid-cols-2 gap-3">
+          {!initial && (
+            <div className="col-span-2 flex p-1 bg-muted/40 dark:bg-white/5 rounded-xl" role="radiogroup" aria-label="Direction">
+              {(["out", "in"] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  role="radio"
+                  aria-checked={direction === d}
+                  onClick={() => {
+                    setDirection(d);
+                    if (d === "in") {
+                      setKind("salary");
+                      setOnPayday(true);
+                      setAutoConfirm(false);
+                    } else {
+                      setKind("debit_order");
+                      setOnPayday(false);
+                      setAutoConfirm(true);
+                    }
+                  }}
+                  className={cn(
+                    "flex-1 h-9 rounded-lg text-[13px] font-semibold transition-colors",
+                    direction === d ? "bg-white dark:bg-[#1a1a2e] shadow-sm text-foreground" : "text-muted-foreground"
+                  )}
+                >
+                  {d === "out" ? "Money out" : "Money in"}
+                </button>
+              ))}
+            </div>
+          )}
           <label className="space-y-1 col-span-2">
             <span className={labelClass}>Name</span>
-            <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Rent, Netflix, Vodacom contract" maxLength={60} required autoFocus />
+            <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder={direction === "in" ? "e.g. Salary – Acme Ltd" : "e.g. Rent, Netflix, Vodacom contract"} maxLength={60} required autoFocus />
           </label>
           <label className="space-y-1">
-            <span className={labelClass}>Amount (ZAR)</span>
+            <span className={labelClass}>{direction === "in" ? "Net amount (ZAR)" : "Amount (ZAR)"}</span>
             <input className={inputClass} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" required />
           </label>
           <label className="space-y-1">
             <span className={labelClass}>Type</span>
             <select className={inputClass} value={kind} onChange={(e) => setKind(e.target.value as ScheduleKind)}>
-              {Object.entries(KIND_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {Object.entries(direction === "in" ? IN_KIND_LABELS : OUT_KIND_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
 
@@ -607,7 +652,7 @@ function ScheduleForm({
             </select>
           </label>
           <label className="space-y-1">
-            <span className={labelClass}>Paid from</span>
+            <span className={labelClass}>{direction === "in" ? "Paid into" : "Paid from"}</span>
             <select className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
               {openAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
@@ -615,8 +660,10 @@ function ScheduleForm({
 
           <div className="col-span-2 flex items-center justify-between gap-3">
             <span className="text-[13px] font-medium">
-              Mark as paid automatically on the due date
-              <span className="block text-[12px] text-muted-foreground font-normal">Off: it waits for you to tick it off</span>
+              {direction === "in" ? "Mark as received automatically on the date" : "Mark as paid automatically on the due date"}
+              <span className="block text-[12px] text-muted-foreground font-normal">
+                {direction === "in" ? "Off: you confirm it (and can enter the payslip) when it lands" : "Off: it waits for you to tick it off"}
+              </span>
             </span>
             <Switch checked={autoConfirm} onCheckedChange={setAutoConfirm} aria-label="Mark as paid automatically" />
           </div>

@@ -15,6 +15,18 @@ export type ScheduleKind =
   | "other";
 export type ScheduleFrequency = "monthly" | "annual" | "weekly" | "once";
 export type OccurrenceStatus = "upcoming" | "done" | "skipped";
+export type IncomeType = "salary" | "bonus" | "side" | "interest" | "gift" | "refund" | "other";
+export type IncomeStatus = "expected" | "received";
+export type AllocationTarget = "spend" | "aside";
+
+/** Payslip deductions, for display only. */
+export interface Deductions {
+  paye?: number;
+  uif?: number;
+  retirement?: number;
+  medical?: number;
+  other?: number;
+}
 
 // ─── Domain types (used throughout the app) ───────────────────
 // These mirror the Drizzle schema but with JS-friendly types
@@ -91,12 +103,33 @@ export interface ParentalViewRow {
 export interface Income {
   id: string;
   user_id: string;
+  /** Net amount received (or expected). */
   amount: number;
+  gross_amount: number | null;
+  deductions: Deductions | null;
   source: string;
-  is_recurring: boolean;
+  type: IncomeType;
+  status: IncomeStatus;
   account_id: string | null;
+  schedule_id: string | null;
+  occurrence_id: string | null;
   date: string;
   created_at: string;
+}
+
+export interface IncomeAllocation {
+  id: string;
+  target: AllocationTarget;
+  amount: number;
+  date: string;
+}
+
+/** A received bonus and how it has been split so far. */
+export interface Windfall {
+  income: Income;
+  allocations: IncomeAllocation[];
+  allocated: number;
+  remaining: number;
 }
 
 export interface Account {
@@ -136,6 +169,7 @@ export interface Occurrence {
   schedule_id: string;
   name: string;
   kind: ScheduleKind;
+  direction: ScheduleDirection;
   scheduled_date: string;
   due_date: string;
   expected_amount: number;
@@ -145,6 +179,7 @@ export interface Occurrence {
   auto_confirm: boolean;
   amount_is_estimate: boolean;
   transaction_id: string | null;
+  income_id: string | null;
   categories: Pick<Category, "name" | "color"> | null;
 }
 
@@ -158,7 +193,16 @@ export interface CycleView {
 
 export interface AllowanceDashboardData {
   safeToSpend: number;
+  /** Safe to Spend divided by days left, floored at 0. */
+  perDay: number;
+  /** Income received this cycle (bonuses only once released to spend). */
   baseline: number;
+  /** Expected but not yet received this cycle (e.g. salary not confirmed). */
+  incomeExpected: number;
+  /** Bonus money not yet given a job, across all cycles. */
+  unallocatedWindfall: number;
+  /** Incoming occurrences due today or earlier that still need confirming. */
+  incomeToConfirm: Occurrence[];
   /** Debit orders etc. due this cycle (done + upcoming). */
   obligations: number;
   /** Spending not linked to a schedule. */
@@ -168,6 +212,6 @@ export interface AllowanceDashboardData {
   cycleEnd: string;
   daysLeft: number;
   recentTxns: Transaction[];
-  /** Occurrences still to come this cycle. */
+  /** Outgoing occurrences still to come this cycle. */
   upcoming: Occurrence[];
 }

@@ -17,7 +17,9 @@ The roadmap is `docs/SPEC-salary-mode.md`. It is delivered in phases (§9), one 
 - **Ownership:** every server action query, including updates to child rows, filters on `user_id = session.user.id`.
 - **Multi-step writes:** use `db.batch([...])`, which runs as one transaction on neon-http.
 - **Server actions are public endpoints:** never take a user id as an argument. Shared server-only helpers live in `src/backend/lib/server/` (no `"use server"`).
-- **Schedules:** occurrences are generated lazily by `ensureOccurrences` (`src/backend/lib/server/occurrences.ts`). Child rows point at the occurrence (`transactions.occurrence_id`, unique), and spend linked to an occurrence is never counted as variable spend.
+- **Schedules:** occurrences are generated lazily by `ensureOccurrences` (`src/backend/lib/server/occurrences.ts`). Child rows point at the occurrence (`transactions.occurrence_id` / `incomes.occurrence_id`, both unique; see `actualInsert`), and spend linked to an occurrence is never counted as variable spend.
+- **Safe to Spend** is computed only in `src/backend/lib/budget.ts` (`computeCycleBudget`). Expected income is reported, never counted; bonuses count only through `income_allocations` with target `spend`.
+- `incomes.netAmount` maps to the DB column `amount` (deliberately not renamed). `schema.ts` must use relative imports: drizzle-kit doesn't resolve `@/`.
 - **Accounts:** every transaction, income and schedule is tagged with an account via `resolveAccountId`; edits that don't send `account_id` keep the current one.
 - **Money:** `numeric(12,2)` in the DB; add up in integer cents in TypeScript.
 - `cn` and formatters live in `src/backend/lib/utils.ts`. UI primitives live in `src/frontend/components/ui`.
@@ -32,3 +34,4 @@ The roadmap is `docs/SPEC-salary-mode.md`. It is delivered in phases (§9), one 
 
 - npm installs can fail in agent shells with TLS errors. If that happens, ask the user to run the install.
 - The user's shell is Windows PowerShell 5.1: give commands without `&&`.
+- To smoke-test UI, run `NEXT_PUBLIC_USE_MOCK_DATA=true npx next dev -p 3123` in the background. Stopping the task leaves the Next node process listening; kill whatever owns port 3123 afterwards.

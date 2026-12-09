@@ -3,11 +3,12 @@
  * Server-only helpers: called from server actions and server components.
  */
 
-import { and, eq, gte, lte, lt, isNull, or } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, lt, isNull, or } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { db } from "@/backend/lib/db";
 import {
   categories,
+  incomes,
   scheduleOccurrences,
   schedules,
   transactions,
@@ -23,6 +24,7 @@ import {
   type ISODate,
 } from "@/backend/lib/cycle";
 import { occurrenceDates, type ScheduleRule } from "@/backend/lib/schedule";
+import type { Deductions } from "@/backend/lib/budget";
 
 export async function getCycleSettings(userId: string): Promise<CycleSettings> {
   const [row] = await db
@@ -90,7 +92,7 @@ export async function ensureOccurrences(
       and(
         eq(schedules.userId, userId),
         eq(schedules.isActive, true),
-        eq(schedules.direction, "out"), // Phase 1: outgoing only (income: Phase 2, transfers: Phase 4)
+        inArray(schedules.direction, ["out", "in"]), // transfers: Phase 4
         or(isNull(schedules.generatedThrough), lt(schedules.generatedThrough, through))
       )
     );
@@ -136,14 +138,90 @@ export async function ensureOccurrences(
   await autoConfirmDue(userId, today);
 }
 
-/** Turns due, auto-confirm occurrences into real transactions. */
+export interface ActualSource {
+  occurrenceId: string;
+  scheduleId: string;
+  name: string;
+  kind: Schedule["kind"];
+  direction: Schedule["direction"];
+  categoryId: string | null;
+  accountId: string | null;
+}
+
+export interface PayslipDetails {
+  grossAmount?: string | null;
+  deductions?: Deductions | null;
+}
+
+/**
+ * The insert that records what actually happened for an occurrence: a
+ * transaction for money out, a received income for money in. Both have a
+ * unique occurrence_id, so ON CONFLICT DO NOTHING makes it happen at most once.
+ */
+export function actualInsert(
+  userId: string,
+  o: ActualSource,
+  amount: string,
+  date: ISODate,
+  payslip: PayslipDetails = {}
+) {
+  if (o.direction === "in") {
+    return db
+      .insert(incomes)
+      .values({
+        userId,
+        netAmount: amount,
+        grossAmount: payslip.grossAmount ?? null,
+        deductions: payslip.deductions ?? null,
+        source: o.name,
+        type: o.kind === "salary" ? "salary" : "other",
+        status: "received",
+        accountId: o.accountId,
+        scheduleId: o.scheduleId,
+        occurrenceId: o.occurrenceId,
+        date,
+      })
+      .onConflictDoNothing({ target: incomes.occurrenceId });
+  }
+  return db
+    .insert(transactions)
+    .values({
+      userId,
+      amount,
+      description: o.name,
+      categoryId: o.categoryId,
+      accountId: o.accountId,
+      occurrenceId: o.occurrenceId,
+      isInvoicable: false,
+      status: "paid",
+      date,
+    })
+    .onConflictDoNothing({ target: transactions.occurrenceId });
+}
+
+/** Deletes whatever actual row (transaction or income) an occurrence has. */
+export function deleteActuals(userId: string, occurrenceId: string) {
+  return [
+    db
+      .delete(transactions)
+      .where(and(eq(transactions.occurrenceId, occurrenceId), eq(transactions.userId, userId))),
+    db
+      .delete(incomes)
+      .where(and(eq(incomes.occurrenceId, occurrenceId), eq(incomes.userId, userId))),
+  ] as const;
+}
+
+/** Turns due, auto-confirm occurrences into real transactions / income. */
 async function autoConfirmDue(userId: string, today: ISODate): Promise<void> {
   const due = await db
     .select({
       occurrenceId: scheduleOccurrences.id,
+      scheduleId: scheduleOccurrences.scheduleId,
       dueDate: scheduleOccurrences.dueDate,
       expectedAmount: scheduleOccurrences.expectedAmount,
       name: schedules.name,
+      kind: schedules.kind,
+      direction: schedules.direction,
       categoryId: schedules.categoryId,
       accountId: schedules.accountId,
     })
@@ -155,30 +233,16 @@ async function autoConfirmDue(userId: string, today: ISODate): Promise<void> {
         eq(scheduleOccurrences.status, "upcoming"),
         lte(scheduleOccurrences.dueDate, today),
         eq(schedules.autoConfirm, true),
-        eq(schedules.direction, "out")
+        inArray(schedules.direction, ["out", "in"])
       )
     );
 
   if (due.length === 0) return;
 
-  await db.batch([
-    db
-      .insert(transactions)
-      .values(
-        due.map((o) => ({
-          userId,
-          amount: o.expectedAmount,
-          description: o.name,
-          categoryId: o.categoryId,
-          accountId: o.accountId,
-          occurrenceId: o.occurrenceId,
-          isInvoicable: false,
-          status: "paid" as const,
-          date: o.dueDate,
-        }))
-      )
-      .onConflictDoNothing({ target: transactions.occurrenceId }),
-    ...due.map((o) =>
+  const writes: BatchItem<"pg">[] = [];
+  for (const o of due) {
+    writes.push(
+      actualInsert(userId, o, o.expectedAmount, o.dueDate),
       db
         .update(scheduleOccurrences)
         .set({ status: "done", actualAmount: o.expectedAmount })
@@ -189,8 +253,9 @@ async function autoConfirmDue(userId: string, today: ISODate): Promise<void> {
             eq(scheduleOccurrences.status, "upcoming")
           )
         )
-    ),
-  ]);
+    );
+  }
+  await db.batch(writes as [BatchItem<"pg">, ...BatchItem<"pg">[]]);
 }
 
 /** Occurrence rows (with their schedule) due in [from, to). */
@@ -214,11 +279,13 @@ export async function getOccurrencesBetween(userId: string, from: ISODate, to: I
       categoryName: categories.name,
       categoryColor: categories.color,
       transactionId: transactions.id,
+      incomeId: incomes.id,
     })
     .from(scheduleOccurrences)
     .innerJoin(schedules, eq(scheduleOccurrences.scheduleId, schedules.id))
     .leftJoin(categories, eq(schedules.categoryId, categories.id))
     .leftJoin(transactions, eq(transactions.occurrenceId, scheduleOccurrences.id))
+    .leftJoin(incomes, eq(incomes.occurrenceId, scheduleOccurrences.id))
     .where(
       and(
         eq(scheduleOccurrences.userId, userId),

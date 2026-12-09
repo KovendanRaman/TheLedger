@@ -323,11 +323,12 @@ export function getMockScheduleView(): { today: string; cycles: CycleView[]; sch
         const past = d <= today;
         const status = past && s.auto_confirm ? ("done" as const) : ("upcoming" as const);
         return {
-          id: `${s.id}-${d}`, schedule_id: s.id, name: s.name, kind: s.kind,
+          id: `${s.id}-${d}`, schedule_id: s.id, name: s.name, kind: s.kind, direction: s.direction,
           scheduled_date: d, due_date: d, expected_amount: s.amount,
           actual_amount: status === "done" ? s.amount : null, status, is_override: false,
           auto_confirm: s.auto_confirm, amount_is_estimate: s.amount_is_estimate,
           transaction_id: null,
+          income_id: null,
           categories: MOCK_CATEGORIES.find((cat) => cat.id === s.category_id) ?? null,
         };
       })
@@ -335,4 +336,50 @@ export function getMockScheduleView(): { today: string; cycles: CycleView[]; sch
     return { ...c, occurrences };
   });
   return { today, cycles, schedules: MOCK_SCHEDULES };
+}
+
+// ─── Mock Income ──────────────────────────────────────────────
+
+/** A small income history for mock mode: salary each cycle and one bonus. */
+export function getMockIncomeView() {
+  const today = todayISO();
+  const ranges = [1, 0, -1, -2].map((n) => getCycleOffset(today, MOCK_CYCLE, n));
+  const salary = (start: string, i: number) => ({
+    id: `inc-sal-${i}`, user_id: "mock-user-001", amount: 23810.55, gross_amount: 30000,
+    deductions: { paye: 4512.33, uif: 177.12, retirement: 1500 }, source: "Salary – Acme Ltd",
+    type: "salary" as const, status: "received" as const, account_id: "acc-001",
+    schedule_id: "sch-sal", occurrence_id: `occ-sal-${i}`, date: start, created_at: start,
+  });
+  const bonus = {
+    id: "inc-bonus", user_id: "mock-user-001", amount: 15000, gross_amount: null, deductions: null,
+    source: "Year-end bonus", type: "bonus" as const, status: "received" as const, account_id: "acc-001",
+    schedule_id: null, occurrence_id: null, date: ranges[1].start, created_at: ranges[1].start,
+  };
+  const cycles = ranges.map((c, i) => {
+    const incomes = i === 0 ? [] : i === 1 ? [salary(c.start, i), bonus] : [salary(c.start, i)];
+    const expected =
+      i === 0
+        ? [{
+            id: "occ-next", schedule_id: "sch-sal", name: "Salary – Acme Ltd", kind: "salary" as const,
+            direction: "in" as const, scheduled_date: c.start, due_date: c.start, expected_amount: 23810.55,
+            actual_amount: null, status: "upcoming" as const, is_override: false, auto_confirm: false,
+            amount_is_estimate: false, transaction_id: null, income_id: null, categories: null,
+          }]
+        : [];
+    const receivedTotal = incomes.reduce((s, x) => s + x.amount, 0);
+    const expectedTotal = expected.reduce((s, x) => s + x.expected_amount, 0);
+    return { ...c, incomes, expected, receivedTotal, expectedTotal };
+  });
+  return {
+    today,
+    cycles,
+    windfalls: [
+      {
+        income: bonus,
+        allocations: [{ id: "alloc-1", target: "aside" as const, amount: 5000, date: ranges[1].start }],
+        allocated: 5000,
+        remaining: 10000,
+      },
+    ],
+  };
 }

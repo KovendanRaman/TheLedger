@@ -3,10 +3,12 @@
 import { and, asc, eq, gte, gt } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/backend/lib/db";
-import { scheduleOccurrences, schedules, transactions } from "@/backend/lib/db/schema";
+import { incomes, scheduleOccurrences, schedules, transactions } from "@/backend/lib/db/schema";
 import { requireUserId } from "@/backend/lib/server/session";
 import { resolveAccountId } from "@/backend/lib/server/accounts";
 import {
+  actualInsert,
+  deleteActuals,
   ensureOccurrences,
   getCycleSettings,
   getOccurrencesBetween,
@@ -16,6 +18,7 @@ import {
 import { addDays, getCycleOffset, parseISODate, todayISO, type ISODate } from "@/backend/lib/cycle";
 import { validateRule, type ScheduleRule } from "@/backend/lib/schedule";
 import { fromCents, parseAmountInput } from "@/backend/lib/money";
+import { parsePayslipInput, type PayslipInput } from "@/backend/lib/budget";
 import type {
   CycleView,
   Occurrence,
@@ -24,10 +27,14 @@ import type {
   ScheduleKind,
 } from "@/backend/lib/types/database.types";
 
-/** Kinds that can be created in Phase 1 (outgoing only). */
-const OUT_KINDS: ScheduleKind[] = ["debit_order", "scheduled_payment", "subscription", "other"];
+/** Kinds allowed per direction. Transfers (savings, investments) arrive in Phase 4. */
+const KINDS_BY_DIRECTION: Record<"in" | "out", ScheduleKind[]> = {
+  out: ["debit_order", "scheduled_payment", "subscription", "other"],
+  in: ["salary", "other"],
+};
 
 export interface ScheduleInput {
+  direction: "in" | "out";
   name: string;
   amount: string;
   kind: ScheduleKind;
@@ -70,7 +77,10 @@ async function parseScheduleInput(userId: string, input: ScheduleInput) {
   const name = input.name.trim();
   if (!name) throw new Error("Name is required.");
   if (name.length > 60) throw new Error("Name is too long (max 60 characters).");
-  if (!OUT_KINDS.includes(input.kind)) throw new Error("That kind of schedule isn't supported yet.");
+  if (input.direction !== "in" && input.direction !== "out") throw new Error("Invalid direction.");
+  if (!KINDS_BY_DIRECTION[input.direction].includes(input.kind)) {
+    throw new Error("That kind of schedule isn't supported yet.");
+  }
 
   const cents = parseAmountInput(input.amount);
   if (cents === null) throw new Error("Enter an amount greater than zero.");
@@ -91,7 +101,7 @@ async function parseScheduleInput(userId: string, input: ScheduleInput) {
   return {
     name,
     amount: fromCents(cents),
-    direction: "out" as const,
+    direction: input.direction,
     kind: input.kind,
     ...rule,
     categoryId: await resolveCategoryId(userId, input.categoryId),
@@ -129,6 +139,7 @@ function mapOccurrence(o: OccurrenceRow): Occurrence {
     schedule_id: o.scheduleId,
     name: o.name,
     kind: o.kind,
+    direction: o.direction,
     scheduled_date: o.scheduledDate,
     due_date: o.dueDate,
     expected_amount: Number(o.expectedAmount),
@@ -138,6 +149,7 @@ function mapOccurrence(o: OccurrenceRow): Occurrence {
     auto_confirm: o.autoConfirm,
     amount_is_estimate: o.amountIsEstimate,
     transaction_id: o.transactionId,
+    income_id: o.incomeId,
     categories: o.categoryName ? { name: o.categoryName, color: o.categoryColor! } : null,
   };
 }
@@ -345,10 +357,12 @@ async function getOwnedOccurrence(userId: string, id: string) {
   const [row] = await db
     .select({
       id: scheduleOccurrences.id,
+      scheduleId: scheduleOccurrences.scheduleId,
       status: scheduleOccurrences.status,
       dueDate: scheduleOccurrences.dueDate,
       expectedAmount: scheduleOccurrences.expectedAmount,
       name: schedules.name,
+      kind: schedules.kind,
       categoryId: schedules.categoryId,
       accountId: schedules.accountId,
       autoConfirm: schedules.autoConfirm,
@@ -359,19 +373,26 @@ async function getOwnedOccurrence(userId: string, id: string) {
     .where(and(eq(scheduleOccurrences.id, id), eq(scheduleOccurrences.userId, userId)))
     .limit(1);
   if (!row) throw new Error("Payment not found.");
-  if (row.direction !== "out") throw new Error("That kind of schedule isn't supported yet.");
+  if (row.direction === "transfer") throw new Error("That kind of schedule isn't supported yet.");
   return row;
 }
 
 /**
- * Marks an occurrence done and creates exactly one linked transaction
- * (unique occurrence_id + ON CONFLICT DO NOTHING).
+ * Marks an occurrence done and creates exactly one linked actual: a
+ * transaction (money out) or a received income (money in, optionally with a
+ * payslip breakdown). Unique occurrence_id + ON CONFLICT DO NOTHING.
  */
-export async function completeOccurrence(id: string, actualAmount?: string): Promise<Result> {
+export async function completeOccurrence(
+  id: string,
+  actualAmount?: string,
+  payslip?: PayslipInput
+): Promise<Result> {
   try {
     const userId = await requireUserId();
     const occ = await getOwnedOccurrence(userId, id);
-    if (occ.status === "done") throw new Error("Already marked as paid.");
+    if (occ.status === "done") {
+      throw new Error(occ.direction === "in" ? "Already marked as received." : "Already marked as paid.");
+    }
 
     let amount = occ.expectedAmount;
     if (actualAmount !== undefined && actualAmount.trim() !== "") {
@@ -380,24 +401,26 @@ export async function completeOccurrence(id: string, actualAmount?: string): Pro
       amount = fromCents(cents);
     }
     const today = todayISO();
-    // Paid early → today; otherwise on its due date.
+    // Early → today; otherwise on its due date.
     const date = occ.dueDate <= today ? occ.dueDate : today;
+    const details = occ.direction === "in" ? parsePayslipInput(payslip) : {};
 
     await db.batch([
-      db
-        .insert(transactions)
-        .values({
-          userId,
-          amount,
-          description: occ.name,
+      actualInsert(
+        userId,
+        {
+          occurrenceId: occ.id,
+          scheduleId: occ.scheduleId,
+          name: occ.name,
+          kind: occ.kind,
+          direction: occ.direction,
           categoryId: occ.categoryId,
           accountId: await resolveAccountId(userId, occ.accountId),
-          occurrenceId: occ.id,
-          isInvoicable: false,
-          status: "paid",
-          date,
-        })
-        .onConflictDoNothing({ target: transactions.occurrenceId }),
+        },
+        amount,
+        date,
+        details
+      ),
       db
         .update(scheduleOccurrences)
         .set({ status: "done", actualAmount: amount })
@@ -406,19 +429,17 @@ export async function completeOccurrence(id: string, actualAmount?: string): Pro
     revalidate();
     return {};
   } catch (err) {
-    return fail(err, "Could not mark as paid.");
+    return fail(err, "Could not confirm.");
   }
 }
 
-/** Skips an occurrence. If it was already paid, its transaction is removed. */
+/** Skips an occurrence. If it was already confirmed, its transaction / income is removed. */
 export async function skipOccurrence(id: string): Promise<Result> {
   try {
     const userId = await requireUserId();
     await getOwnedOccurrence(userId, id);
     await db.batch([
-      db
-        .delete(transactions)
-        .where(and(eq(transactions.occurrenceId, id), eq(transactions.userId, userId))),
+      ...deleteActuals(userId, id),
       db
         .update(scheduleOccurrences)
         .set({ status: "skipped", actualAmount: null })
@@ -439,13 +460,11 @@ export async function reopenOccurrence(id: string): Promise<Result> {
     if (occ.status === "upcoming") return {};
     if (occ.autoConfirm && occ.dueDate <= todayISO()) {
       throw new Error(
-        "This one is paid automatically on its due date. Change the amount or skip it instead."
+        "This one is confirmed automatically on its due date. Change the amount or skip it instead."
       );
     }
     await db.batch([
-      db
-        .delete(transactions)
-        .where(and(eq(transactions.occurrenceId, id), eq(transactions.userId, userId))),
+      ...deleteActuals(userId, id),
       db
         .update(scheduleOccurrences)
         .set({ status: "upcoming", actualAmount: null })
@@ -504,6 +523,10 @@ export async function editOccurrence(
           .update(transactions)
           .set({ ...(amount ? { amount } : {}), ...(dueDate ? { date: dueDate } : {}) })
           .where(and(eq(transactions.occurrenceId, id), eq(transactions.userId, userId))),
+        db
+          .update(incomes)
+          .set({ ...(amount ? { netAmount: amount } : {}), ...(dueDate ? { date: dueDate } : {}) })
+          .where(and(eq(incomes.occurrenceId, id), eq(incomes.userId, userId))),
       ]);
     }
     revalidate();

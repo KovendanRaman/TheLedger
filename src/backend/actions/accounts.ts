@@ -57,7 +57,8 @@ export async function getAccounts(): Promise<Account[]> {
       creditLimit: accounts.creditLimit,
       isDefault: accounts.isDefault,
       isArchived: accounts.isArchived,
-      incomeTotal: sql<string>`coalesce((select sum(${incomes.amount}) from ${incomes} where ${incomes.accountId} = ${accounts.id}), 0)`,
+      // Only money that has actually arrived counts towards a balance.
+      incomeTotal: sql<string>`coalesce((select sum(${incomes.netAmount}) from ${incomes} where ${incomes.accountId} = ${accounts.id} and ${incomes.status} = 'received'), 0)`,
       spendTotal: sql<string>`coalesce((select sum(${transactions.amount}) from ${transactions} where ${transactions.accountId} = ${accounts.id}), 0)`,
     })
     .from(accounts)

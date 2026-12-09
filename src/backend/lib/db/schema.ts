@@ -1,4 +1,6 @@
 import { sql } from "drizzle-orm";
+// Relative import: drizzle-kit loads this file without the tsconfig "@/" alias.
+import type { Deductions } from "../types/database.types";
 import {
   pgTable,
   pgEnum,
@@ -9,6 +11,7 @@ import {
   integer,
   date,
   timestamp,
+  jsonb,
   index,
   unique,
   uniqueIndex,
@@ -59,6 +62,21 @@ export const scheduleFrequencyEnum = pgEnum("schedule_frequency", [
 ]);
 
 export const occurrenceStatusEnum = pgEnum("occurrence_status", ["upcoming", "done", "skipped"]);
+
+export const incomeTypeEnum = pgEnum("income_type", [
+  "salary",
+  "bonus",
+  "side",
+  "interest",
+  "gift",
+  "refund",
+  "other",
+]);
+
+export const incomeStatusEnum = pgEnum("income_status", ["expected", "received"]);
+
+/** Where part of a windfall went. "pot" joins in Phase 4. */
+export const allocationTargetEnum = pgEnum("allocation_target", ["spend", "aside"]);
 
 // ─── Users (auth + profile combined) ─────────────────────────
 export const users = pgTable("users", {
@@ -250,14 +268,52 @@ export const incomes = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    amount: money("amount").notNull(),
+    /** Net pay / amount received. The DB column stays "amount" (spec calls it net_amount). */
+    netAmount: money("amount").notNull(),
+    grossAmount: money("gross_amount"),
+    /** Payslip breakdown, for display only. */
+    deductions: jsonb("deductions").$type<Deductions>(),
     source: text("source").notNull(),
+    type: incomeTypeEnum("type").notNull().default("other"),
+    status: incomeStatusEnum("status").notNull().default("received"),
+    /** @deprecated Allowance-mode flag; recurring income is now a schedule. */
     isRecurring: boolean("is_recurring").notNull().default(false),
     accountId: uuid("account_id").references(() => accounts.id, { onDelete: "set null" }),
+    scheduleId: uuid("schedule_id").references(() => schedules.id, { onDelete: "set null" }),
+    /** Set when this income is the actual for a schedule occurrence. Unique: one each. */
+    occurrenceId: uuid("occurrence_id")
+      .unique("incomes_occurrence_id_unique")
+      .references((): AnyPgColumn => scheduleOccurrences.id, { onDelete: "set null" }),
     date: date("date").notNull().defaultNow(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("incomes_user_date_idx").on(t.userId, t.date)]
+);
+
+// ─── Income allocations (windfalls) ───────────────────────────
+// How a bonus is split. Only "spend" parts count towards Safe to Spend,
+// in the cycle of the allocation's date.
+export const incomeAllocations = pgTable(
+  "income_allocations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    incomeId: uuid("income_id")
+      .notNull()
+      .references(() => incomes.id, { onDelete: "cascade" }),
+    target: allocationTargetEnum("target").notNull(),
+    /** FK to pots added in Phase 4. */
+    potId: uuid("pot_id"),
+    amount: money("amount").notNull(),
+    date: date("date").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("income_allocations_income_idx").on(t.incomeId),
+    index("income_allocations_user_date_idx").on(t.userId, t.date),
+  ]
 );
 
 // ─── Recurring Expenses (Debit Orders) ───────────────────────
@@ -287,3 +343,4 @@ export type ScheduleOccurrence = typeof scheduleOccurrences.$inferSelect;
 export type Transaction = typeof transactions.$inferSelect;
 export type ParentalLink = typeof parentalLinks.$inferSelect;
 export type Income = typeof incomes.$inferSelect;
+export type IncomeAllocation = typeof incomeAllocations.$inferSelect;

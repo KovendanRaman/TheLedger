@@ -3,7 +3,7 @@
 // Read-side server actions. Every export here is a public endpoint, so each
 // one derives the user from the session and never takes a user id argument.
 
-import { eq, and, or, isNull, desc, gte, lt } from "drizzle-orm";
+import { eq, and, or, isNull, desc, gte, lt, sql } from "drizzle-orm";
 import { db } from "@/backend/lib/db";
 import {
   transactions,
@@ -12,6 +12,7 @@ import {
   users,
   parentalLinks,
   incomes,
+  incomeAllocations,
 } from "@/backend/lib/db/schema";
 import { auth } from "@/backend/lib/auth";
 import type {
@@ -25,6 +26,7 @@ import type {
 } from "@/backend/lib/types/database.types";
 import { addDays, daysLeft, getCycle, todayISO } from "@/backend/lib/cycle";
 import { sumCents, toCents } from "@/backend/lib/money";
+import { computeCycleBudget } from "@/backend/lib/budget";
 import {
   ensureOccurrences,
   getCycleSettings,
@@ -104,6 +106,7 @@ function mapOccurrence(o: OccurrenceRow): Occurrence {
     schedule_id: o.scheduleId,
     name: o.name,
     kind: o.kind,
+    direction: o.direction,
     scheduled_date: o.scheduledDate,
     due_date: o.dueDate,
     expected_amount: Number(o.expectedAmount),
@@ -113,6 +116,7 @@ function mapOccurrence(o: OccurrenceRow): Occurrence {
     auto_confirm: o.autoConfirm,
     amount_is_estimate: o.amountIsEstimate,
     transaction_id: o.transactionId,
+    income_id: o.incomeId,
     categories: o.categoryName ? { name: o.categoryName, color: o.categoryColor! } : null,
   };
 }
@@ -287,10 +291,10 @@ export async function getDashboardData(): Promise<Transaction[]> {
 // ─── Allowance Dashboard data ─────────────────────────────────
 
 /**
- * Safe to Spend for the current pay cycle:
- *   income − obligations (schedule occurrences, done + upcoming) − variable spend
- * Variable spend excludes transactions linked to an occurrence, so a debit
- * order is never counted twice.
+ * Safe to Spend for the current pay cycle (spec §6, see budget.ts):
+ *   income received − committed (schedule occurrences) − variable spend
+ * Expected income is reported but not counted; bonuses count only once
+ * released to spend.
  */
 export async function getAllowanceDashboardData(): Promise<AllowanceDashboardData | null> {
   const userId = await getAuthUserId();
@@ -301,56 +305,100 @@ export async function getAllowanceDashboardData(): Promise<AllowanceDashboardDat
   await ensureOccurrences(userId, settings, today);
 
   const cycle = getCycle(today, settings);
+  const left = daysLeft(today, settings);
 
-  const [incomeRows, occurrenceRows, variableRows, recentRows] = await Promise.all([
-    db
-      .select({ amount: incomes.amount })
-      .from(incomes)
-      .where(
-        and(eq(incomes.userId, userId), gte(incomes.date, cycle.start), lt(incomes.date, cycle.end))
-      ),
-    getOccurrencesBetween(userId, cycle.start, cycle.end),
-    db
-      .select({ amount: transactions.amount })
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, userId),
-          isNull(transactions.occurrenceId),
-          gte(transactions.date, cycle.start),
-          lt(transactions.date, cycle.end)
+  const [incomeRows, spendAllocations, occurrenceRows, variableRows, recentRows, bonusTotals] =
+    await Promise.all([
+      db
+        .select({ amount: incomes.netAmount, status: incomes.status, type: incomes.type })
+        .from(incomes)
+        .where(
+          and(eq(incomes.userId, userId), gte(incomes.date, cycle.start), lt(incomes.date, cycle.end))
+        ),
+      db
+        .select({ amount: incomeAllocations.amount })
+        .from(incomeAllocations)
+        .where(
+          and(
+            eq(incomeAllocations.userId, userId),
+            eq(incomeAllocations.target, "spend"),
+            gte(incomeAllocations.date, cycle.start),
+            lt(incomeAllocations.date, cycle.end)
+          )
+        ),
+      getOccurrencesBetween(userId, cycle.start, cycle.end),
+      db
+        .select({ amount: transactions.amount })
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.userId, userId),
+            isNull(transactions.occurrenceId),
+            gte(transactions.date, cycle.start),
+            lt(transactions.date, cycle.end)
+          )
+        ),
+      txnQuery()
+        .where(
+          and(
+            eq(transactions.userId, userId),
+            gte(transactions.date, cycle.start),
+            lt(transactions.date, cycle.end)
+          )
         )
-      ),
-    txnQuery()
-      .where(
-        and(
-          eq(transactions.userId, userId),
-          gte(transactions.date, cycle.start),
-          lt(transactions.date, cycle.end)
-        )
-      )
-      .orderBy(desc(transactions.date), desc(transactions.createdAt))
-      .limit(50),
-  ]);
+        .orderBy(desc(transactions.date), desc(transactions.createdAt))
+        .limit(50),
+      // All received bonuses vs everything allocated from them (any cycle).
+      db
+        .select({
+          total: sql<string>`coalesce(sum(${incomes.netAmount}), 0)`,
+          allocated: sql<string>`coalesce((select sum(${incomeAllocations.amount}) from ${incomeAllocations} where ${incomeAllocations.userId} = ${userId}), 0)`,
+        })
+        .from(incomes)
+        .where(
+          and(eq(incomes.userId, userId), eq(incomes.type, "bonus"), eq(incomes.status, "received"))
+        ),
+    ]);
 
-  const counted = occurrenceRows.filter((o) => o.status !== "skipped");
-  const baseline = sumCents(incomeRows.map((r) => r.amount));
-  const obligations = counted.reduce(
-    (s, o) => s + toCents(o.status === "done" ? (o.actualAmount ?? o.expectedAmount) : o.expectedAmount),
-    0
+  const budget = computeCycleBudget({
+    incomes: incomeRows.map((i) => ({
+      cents: toCents(i.amount),
+      status: i.status,
+      isWindfall: i.type === "bonus",
+    })),
+    windfallSpendCents: spendAllocations.map((a) => toCents(a.amount)),
+    occurrences: occurrenceRows.map((o) => ({
+      cents: toCents(o.status === "done" ? (o.actualAmount ?? o.expectedAmount) : o.expectedAmount),
+      direction: o.direction,
+      status: o.status,
+    })),
+    variableSpendCents: sumCents(variableRows.map((r) => r.amount)),
+    daysLeft: left,
+  });
+
+  const unallocatedCents = Math.max(
+    0,
+    toCents(bonusTotals[0]?.total ?? "0") - toCents(bonusTotals[0]?.allocated ?? "0")
   );
-  const variableSpend = sumCents(variableRows.map((r) => r.amount));
 
   return {
-    safeToSpend: (baseline - obligations - variableSpend) / 100,
-    baseline: baseline / 100,
-    obligations: obligations / 100,
-    variableSpend: variableSpend / 100,
+    safeToSpend: budget.safeToSpend / 100,
+    perDay: budget.perDay / 100,
+    baseline: budget.incomeReceived / 100,
+    incomeExpected: budget.incomeExpected / 100,
+    unallocatedWindfall: unallocatedCents / 100,
+    obligations: (budget.committedOut + budget.committedSave) / 100,
+    variableSpend: budget.variableSpend / 100,
     cycleStart: cycle.start,
     cycleEnd: addDays(cycle.end, -1),
-    daysLeft: daysLeft(today, settings),
+    daysLeft: left,
     recentTxns: recentRows.map(mapTxn),
-    upcoming: counted.filter((o) => o.status === "upcoming").map(mapOccurrence),
+    upcoming: occurrenceRows
+      .filter((o) => o.direction === "out" && o.status === "upcoming")
+      .map(mapOccurrence),
+    incomeToConfirm: occurrenceRows
+      .filter((o) => o.direction === "in" && o.status === "upcoming" && o.dueDate <= today)
+      .map(mapOccurrence),
   };
 }
 
@@ -416,6 +464,7 @@ export async function getParentalLinksForUser(): Promise<ParentalLink[]> {
 
 // ─── Analytics Helpers ────────────────────────────────────────
 
+/** Received income, oldest first, for analytics. */
 export async function getUserIncomes() {
   const userId = await getAuthUserId();
   if (!userId) return [];
@@ -423,15 +472,14 @@ export async function getUserIncomes() {
   const rows = await db
     .select()
     .from(incomes)
-    .where(eq(incomes.userId, userId))
+    .where(and(eq(incomes.userId, userId), eq(incomes.status, "received")))
     .orderBy(incomes.date);
 
   return rows.map((r) => ({
     id: r.id,
-    amount: Number(r.amount),
+    amount: Number(r.netAmount),
     source: r.source,
+    type: r.type,
     date: r.date,
-    is_recurring: r.isRecurring,
   }));
 }
-

@@ -5,14 +5,9 @@ import { toast } from "sonner";
 import { signOut } from "next-auth/react";
 import { getUserProfile, getParentalLinksForUser } from "@/backend/actions/data";
 import { updateSharingEnabled } from "@/backend/actions/auth";
-import { todayISO } from "@/backend/lib/cycle";
 import {
   updateAppMode,
   updatePaydaySettings,
-  getIncomes,
-  addIncome,
-  updateIncome,
-  deleteIncome,
 } from "@/backend/actions/allowance";
 import { AccountsSettings } from "@/frontend/components/accounts-settings";
 import Link from "next/link";
@@ -20,7 +15,7 @@ import { BottomNav } from "@/frontend/components/bottom-nav";
 import { Switch } from "@/frontend/components/ui/switch";
 import { Label } from "@/frontend/components/ui/label";
 import { PageTransition } from "@/frontend/components/page-transition";
-import type { UserProfile, ParentalLink, Income, AppMode, PaydayAdjust } from "@/backend/lib/types/database.types";
+import type { UserProfile, ParentalLink, AppMode, PaydayAdjust } from "@/backend/lib/types/database.types";
 import { IS_MOCK_MODE, MOCK_PROFILE, MOCK_PARENTAL_LINKS } from "@/backend/lib/mock-data";
 import {
   createParentalLink,
@@ -36,7 +31,6 @@ import {
 import { useRouter } from "next/navigation";
 import { cn } from "@/backend/lib/utils";
 import { useTheme } from "@/frontend/components/theme-provider";
-import { formatCurrency } from "@/backend/lib/utils";
 
 // ─── Confirmation Modal ───────────────────────────────────────
 function ConfirmModeModal({
@@ -83,189 +77,6 @@ function ConfirmModeModal({
             Cancel
           </button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── Income Item Card ─────────────────────────────────────────
-function IncomeCard({
-  income,
-  onDelete,
-  onUpdated,
-}: {
-  income: Income;
-  onDelete: (id: string) => void;
-  onUpdated: (updated: Income) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [source, setSource] = useState(income.source);
-  const [amount, setAmount] = useState(String(income.amount));
-  const [isRecurring, setIsRecurring] = useState(income.is_recurring);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [isPending, startTransition] = useTransition();
-
-  function handleSave() {
-    startTransition(async () => {
-      const fd = new FormData();
-      fd.append("source", source);
-      fd.append("amount", amount);
-      fd.append("is_recurring", String(isRecurring));
-      fd.append("date", income.date);
-      const { error } = await updateIncome(income.id, fd);
-      if (error) { toast.error(error); return; }
-      onUpdated({ ...income, source, amount: parseFloat(amount), is_recurring: isRecurring });
-      setEditing(false);
-      toast.success("Income updated.");
-    });
-  }
-
-  function handleDelete() {
-    startTransition(async () => {
-      const { error } = await deleteIncome(income.id);
-      if (error) { toast.error(error); return; }
-      onDelete(income.id);
-      toast.success("Income removed.");
-    });
-  }
-
-  return (
-    <div className="rounded-[1.25rem] border border-border/50 dark:border-white/10 bg-secondary/20 dark:bg-white/5 overflow-hidden">
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-border/40 dark:border-white/10 bg-white dark:bg-[#1a1a2e]">
-        <DollarSign className="h-4 w-4 text-emerald-500 flex-shrink-0" />
-        {editing ? (
-          <>
-            <input
-              autoFocus
-              value={source}
-              onChange={(e) => setSource(e.target.value)}
-              className="flex-1 text-[14px] font-semibold bg-transparent border-b border-primary outline-none py-0.5"
-              placeholder="Income source"
-              maxLength={60}
-            />
-            <button onClick={handleSave} disabled={isPending} className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 transition-colors">
-              {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-            </button>
-            <button onClick={() => { setEditing(false); setSource(income.source); setAmount(String(income.amount)); }} className="p-1.5 rounded-lg text-muted-foreground hover:bg-muted/50 transition-colors">
-              <X className="h-4 w-4" />
-            </button>
-          </>
-        ) : (
-          <>
-            <span className="flex-1 text-[14px] font-semibold text-foreground truncate">{income.source}</span>
-            <span className="text-[13px] font-bold font-mono text-foreground mr-2">{formatCurrency(income.amount)}</span>
-            {income.is_recurring && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">Recurring</span>}
-            <button onClick={() => setEditing(true)} className="p-1.5 rounded-lg text-muted-foreground hover:bg-muted/50 transition-colors"><Pencil className="h-3.5 w-3.5" /></button>
-            {confirmDelete ? (
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12px] font-medium text-destructive">Remove?</span>
-                <button onClick={handleDelete} disabled={isPending} className="px-2.5 py-1 rounded-lg bg-destructive text-white text-[12px] font-bold">
-                  {isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : "Yes"}
-                </button>
-                <button onClick={() => setConfirmDelete(false)} className="px-2.5 py-1 rounded-lg bg-muted text-[12px] font-bold">No</button>
-              </div>
-            ) : (
-              <button onClick={() => setConfirmDelete(true)} className="p-1.5 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"><Trash2 className="h-3.5 w-3.5" /></button>
-            )}
-          </>
-        )}
-      </div>
-      {editing && (
-        <div className="px-4 py-3 space-y-2">
-          <div className="flex gap-2">
-            <div className="flex-1 relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">R</span>
-              <input
-                type="number"
-                step="0.01"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="w-full h-10 pl-7 pr-3 rounded-xl border border-border/50 bg-white dark:bg-[#0f0f14] text-[14px] font-semibold outline-none focus:ring-2 focus:ring-primary/20"
-                placeholder="Amount"
-              />
-            </div>
-            <label className="flex items-center gap-2 h-10 px-3 rounded-xl border border-border/50 bg-white dark:bg-[#0f0f14] cursor-pointer select-none">
-              <Switch checked={isRecurring} onCheckedChange={setIsRecurring} />
-              <span className="text-[12px] font-semibold text-muted-foreground">Recurring</span>
-            </label>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Add Income Form ──────────────────────────────────────────
-function AddIncomeForm({ onAdd, onCancel }: { onAdd: (i: Income) => void; onCancel: () => void }) {
-  const [source, setSource] = useState("");
-  const [amount, setAmount] = useState("");
-  const [isRecurring, setIsRecurring] = useState(false);
-  const [date, setDate] = useState(todayISO());
-  const [isPending, startTransition] = useTransition();
-
-  function handleCreate() {
-    if (!source.trim() || !amount) return;
-    startTransition(async () => {
-      const fd = new FormData();
-      fd.append("source", source.trim());
-      fd.append("amount", amount);
-      fd.append("is_recurring", String(isRecurring));
-      fd.append("date", date);
-      const { error } = await addIncome(fd);
-      if (error) { toast.error(error); return; }
-      const incomes = await getIncomes();
-      const newest = incomes[0];
-      if (newest) onAdd(newest);
-      toast.success("Income source added!");
-    });
-  }
-
-  return (
-    <div className="rounded-[1.25rem] border border-primary/30 bg-primary/5 p-4 space-y-3">
-      <p className="text-[13px] font-semibold text-foreground">New income source</p>
-      <input
-        autoFocus
-        value={source}
-        onChange={(e) => setSource(e.target.value)}
-        placeholder="e.g. Allowance, Part-time job…"
-        maxLength={60}
-        className="w-full h-11 px-4 rounded-xl bg-white dark:bg-[#1a1a2e] border border-border/60 dark:border-white/10 text-[14px] font-medium placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 shadow-sm"
-      />
-      <div className="flex gap-2">
-        <div className="flex-1 relative">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">R</span>
-          <input
-            type="number"
-            step="0.01"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className="w-full h-11 pl-7 pr-3 rounded-xl bg-white dark:bg-[#1a1a2e] border border-border/60 dark:border-white/10 text-[14px] font-semibold outline-none focus:ring-2 focus:ring-primary/20 shadow-sm"
-            placeholder="0.00"
-          />
-        </div>
-        <input
-          type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-          className="h-11 px-3 rounded-xl bg-white dark:bg-[#1a1a2e] border border-border/60 dark:border-white/10 text-[13px] font-medium outline-none focus:ring-2 focus:ring-primary/20 shadow-sm"
-        />
-      </div>
-      <label className="flex items-center gap-3 cursor-pointer select-none">
-        <Switch checked={isRecurring} onCheckedChange={setIsRecurring} />
-        <span className="text-[13px] font-medium text-muted-foreground">Recurring (monthly)</span>
-      </label>
-      <div className="flex gap-2">
-        <button
-          onClick={handleCreate}
-          disabled={isPending || !source.trim() || !amount}
-          className="flex-1 h-10 rounded-xl gradient-primary text-white text-[13px] font-bold disabled:opacity-50 flex items-center justify-center gap-2"
-        >
-          {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-          Add Income
-        </button>
-        <button onClick={onCancel} className="px-4 h-10 rounded-xl bg-white dark:bg-[#1a1a2e] border border-border/60 dark:border-white/10 text-[13px] font-semibold text-muted-foreground hover:bg-muted/40 transition-all">
-          Cancel
-        </button>
       </div>
     </div>
   );
@@ -513,13 +324,11 @@ export default function SettingsPage() {
   const { theme, toggleTheme } = useTheme();
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [links, setLinks] = useState<ParentalLink[]>([]);
-  const [incomeList, setIncomeList] = useState<Income[]>([]);
   const [loading, setLoading] = useState(true);
   const [sharingPending, startSharingTransition] = useTransition();
   const [modePending, startModeTransition] = useTransition();
   const [paydayPending, startPaydayTransition] = useTransition();
   const [showAddForm, setShowAddForm] = useState(false);
-  const [showAddIncome, setShowAddIncome] = useState(false);
   const [pendingMode, setPendingMode] = useState<AppMode | null>(null);
   const [paydayInput, setPaydayInput] = useState("25");
   const [paydayAdjust, setPaydayAdjust] = useState<PaydayAdjust>("prev_business_day");
@@ -533,14 +342,12 @@ export default function SettingsPage() {
         setLoading(false);
         return;
       }
-      const [profileData, linksData, incomesData] = await Promise.all([
+      const [profileData, linksData] = await Promise.all([
         getUserProfile(),
         getParentalLinksForUser(),
-        getIncomes(),
       ]);
       setProfile(profileData);
       setLinks(linksData);
-      setIncomeList(incomesData);
       if (profileData) {
         setPaydayInput(String(profileData.paydayDay));
         setPaydayAdjust(profileData.paydayAdjust);
@@ -739,43 +546,18 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              {/* Income Sources */}
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <div>
-                    <p className="text-[13px] font-bold text-foreground">Income Sources</p>
-                    <p className="text-[12px] text-muted-foreground">Money flowing in this cycle</p>
-                  </div>
-                  {!showAddIncome && (
-                    <button
-                      onClick={() => setShowAddIncome(true)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold border border-border/60 bg-white dark:bg-[#0f0f14] hover:border-primary/40 hover:text-primary transition-all"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add
-                    </button>
-                  )}
+              {/* Income now lives on its own page */}
+              <Link
+                href="/income"
+                className="flex items-center gap-3 rounded-2xl border border-border/40 dark:border-white/10 p-4 hover:border-primary/40 transition-colors"
+              >
+                <DollarSign className="h-4 w-4 text-emerald-500 flex-shrink-0" />
+                <div className="flex-1">
+                  <p className="text-[13px] font-bold text-foreground">Income &amp; payslips</p>
+                  <p className="text-[12px] text-muted-foreground">Salary, bonuses and other income</p>
                 </div>
-                <div className="space-y-2">
-                  {incomeList.map((inc) => (
-                    <IncomeCard
-                      key={inc.id}
-                      income={inc}
-                      onDelete={(id) => setIncomeList((prev) => prev.filter((i) => i.id !== id))}
-                      onUpdated={(updated) => setIncomeList((prev) => prev.map((i) => i.id === updated.id ? updated : i))}
-                    />
-                  ))}
-                  {incomeList.length === 0 && !showAddIncome && (
-                    <p className="text-[13px] text-muted-foreground text-center py-3">No income sources yet.</p>
-                  )}
-                  {showAddIncome && (
-                    <AddIncomeForm
-                      onAdd={(inc) => { setIncomeList((prev) => [inc, ...prev]); setShowAddIncome(false); }}
-                      onCancel={() => setShowAddIncome(false)}
-                    />
-                  )}
-                </div>
-              </div>
+                <ArrowRight className="h-4 w-4 text-muted-foreground" />
+              </Link>
 
               {/* Debit orders now live in Schedule */}
               <Link
