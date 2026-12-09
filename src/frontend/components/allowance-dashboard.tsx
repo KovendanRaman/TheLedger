@@ -9,6 +9,7 @@ import type { AllowanceDashboardData } from "@/backend/lib/types/database.types"
 import { CalendarDays, TrendingDown, ShieldCheck, Wallet, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/backend/lib/utils";
+import { diffDays, todayISO } from "@/backend/lib/cycle";
 
 interface Props {
   data: AllowanceDashboardData;
@@ -22,8 +23,9 @@ export function AllowanceDashboard({ data }: Props) {
     variableSpend,
     cycleStart,
     cycleEnd,
+    daysLeft,
     recentTxns,
-    recurringExpenses,
+    upcoming,
   } = data;
 
   // Runway percentage: how much of spendable budget has been used
@@ -39,17 +41,9 @@ export function AllowanceDashboard({ data }: Props) {
       ? "from-amber-400 to-orange-500"
       : "from-emerald-400 to-green-500";
 
-  // Today's day to detect upcoming debit orders
-  const todayDay = new Date().getDate();
+  const today = todayISO();
   const cycleEndDate = parseISO(cycleEnd);
   const cycleStartDate = parseISO(cycleStart);
-
-  const upcomingDebits = recurringExpenses
-    .filter((r) => {
-      // Upcoming = billing day is still in the future within this cycle
-      return r.billing_date > todayDay && r.billing_date <= cycleEndDate.getDate();
-    })
-    .sort((a, b) => a.billing_date - b.billing_date);
 
   const cycleLabel = `${format(cycleStartDate, "dd MMM")} → ${format(cycleEndDate, "dd MMM")}`;
 
@@ -59,7 +53,9 @@ export function AllowanceDashboard({ data }: Props) {
       {/* Cycle label */}
       <div className="flex items-center gap-2 text-muted-foreground text-[13px] font-semibold">
         <CalendarDays className="w-4 h-4" />
-        <span>Billing cycle: {cycleLabel}</span>
+        <span>
+          Pay cycle: {cycleLabel} · {daysLeft} day{daysLeft !== 1 ? "s" : ""} to payday
+        </span>
       </div>
 
       {/* ── Hero: Safe to Spend ─────────────────────────────── */}
@@ -126,34 +122,47 @@ export function AllowanceDashboard({ data }: Props) {
       {/* ── Complex grid ─────────────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
 
-        {/* Upcoming Fixed Costs */}
-        {upcomingDebits.length > 0 && (
-          <div className="lg:col-span-1 bg-white dark:bg-[#1a1a2e] rounded-[2rem] p-5 border border-border/40 dark:border-white/10 shadow-sm">
-            <h2 className="text-[15px] font-bold mb-4">Upcoming This Cycle</h2>
+        {/* Due before payday */}
+        <div className="lg:col-span-1 bg-white dark:bg-[#1a1a2e] rounded-[2rem] p-5 border border-border/40 dark:border-white/10 shadow-sm">
+          <div className="flex justify-between items-center mb-4">
+            <h2 className="text-[15px] font-bold">Due before payday</h2>
+            <Link href="/schedule" className="flex items-center gap-1.5 px-3 py-1.5 bg-muted/30 dark:bg-white/10 rounded-full text-[12px] font-semibold hover:bg-muted/50 transition-[background-color,transform] duration-150 active:scale-[0.97]">
+              Schedule <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+          {upcoming.length === 0 ? (
+            <p className="text-muted-foreground text-[13px] py-2">Nothing else due this cycle.</p>
+          ) : (
             <div className="space-y-3">
-              {upcomingDebits.map((debit) => {
-                const daysUntil = debit.billing_date - todayDay;
+              {upcoming.map((occ) => {
+                const daysUntil = diffDays(today, occ.due_date);
+                const when =
+                  daysUntil < 0 ? `${-daysUntil} day${daysUntil !== -1 ? "s" : ""} overdue`
+                  : daysUntil === 0 ? "today"
+                  : `in ${daysUntil} day${daysUntil !== 1 ? "s" : ""}`;
                 return (
-                  <div key={debit.id} className="flex items-center gap-3">
+                  <div key={occ.id} className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-violet-500/10 flex flex-col items-center justify-center flex-shrink-0">
-                      <span className="text-violet-600 dark:text-violet-400 text-[12px] font-black leading-none">{debit.billing_date}</span>
+                      <span className="text-violet-600 dark:text-violet-400 text-[12px] font-black leading-none">
+                        {Number(occ.due_date.slice(8, 10))}
+                      </span>
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-[13px] font-bold text-foreground truncate">{debit.name}</p>
-                      <p className="text-[11px] text-muted-foreground">in {daysUntil} day{daysUntil !== 1 ? "s" : ""}</p>
+                      <p className="text-[13px] font-bold text-foreground truncate">{occ.name}</p>
+                      <p className={cn("text-[11px]", daysUntil < 0 ? "text-rose-500 font-semibold" : "text-muted-foreground")}>{when}</p>
                     </div>
                     <span className="text-[13px] font-bold font-mono text-foreground flex-shrink-0">
-                      {formatCurrency(debit.amount)}
+                      {occ.amount_is_estimate ? "~" : ""}{formatCurrency(occ.expected_amount)}
                     </span>
                   </div>
                 );
               })}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Recent Transactions */}
-        <div className={cn("bg-white dark:bg-[#1a1a2e] px-4 sm:px-6 py-5 rounded-[2rem] border border-border/40 dark:border-white/10 shadow-sm", upcomingDebits.length > 0 ? "lg:col-span-2" : "lg:col-span-3")}>
+        <div className="lg:col-span-2 bg-white dark:bg-[#1a1a2e] px-4 sm:px-6 py-5 rounded-[2rem] border border-border/40 dark:border-white/10 shadow-sm">
           <div className="flex justify-between items-center mb-5">
             <h2 className="text-[15px] font-bold">Recent transactions</h2>
             <Link href="/expenses" className="flex items-center gap-1.5 px-3 py-1.5 bg-muted/30 dark:bg-white/10 rounded-full text-sm font-semibold hover:bg-muted/50 transition-[background-color,transform] duration-150 active:scale-[0.97]">

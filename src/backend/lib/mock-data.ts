@@ -5,7 +5,12 @@ import type {
   UserProfile,
   ParentalLink,
   ParentalViewRow,
+  Account,
+  Schedule,
+  CycleView,
 } from "@/backend/lib/types/database.types";
+import { getCycleOffset, todayISO, type CycleSettings } from "@/backend/lib/cycle";
+import { occurrenceDates } from "@/backend/lib/schedule";
 
 export const IS_MOCK_MODE =
   process.env.NEXT_PUBLIC_USE_MOCK_DATA === "true";
@@ -18,7 +23,8 @@ export const MOCK_PROFILE: UserProfile = {
   is_sharing_enabled: true,
   theme: "light",
   appMode: "INVOICE",
-  allowanceResetDay: 1,
+  paydayDay: 25,
+  paydayAdjust: "prev_business_day",
 };
 
 // ─── Mock Categories ─────────────────────────────────────────
@@ -65,6 +71,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "invoiced",
     invoice_id: "inv-001",
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-08",
     created_at: "2026-03-08T11:00:00Z",
     categories: { name: "Groceries", color: "#10b981" },
@@ -78,6 +86,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "invoiced",
     invoice_id: "inv-001",
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-07",
     created_at: "2026-03-07T08:30:00Z",
     categories: { name: "Transport", color: "#3b82f6" },
@@ -91,6 +101,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "invoiced",
     invoice_id: "inv-001",
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-05",
     created_at: "2026-03-05T10:00:00Z",
     categories: { name: "Stationery", color: "#8b5cf6" },
@@ -104,6 +116,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: false,
     status: "pending",
     invoice_id: null,
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-10",
     created_at: "2026-03-10T19:45:00Z",
     categories: { name: "Fast Food", color: "#ef4444" },
@@ -117,6 +131,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "pending",
     invoice_id: null,
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-09",
     created_at: "2026-03-09T07:00:00Z",
     categories: { name: "Accommodation", color: "#14b8a6" },
@@ -130,6 +146,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "pending",
     invoice_id: null,
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-09",
     created_at: "2026-03-09T16:20:00Z",
     categories: { name: "Fuel", color: "#f59e0b" },
@@ -143,6 +161,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: false,
     status: "pending",
     invoice_id: null,
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-03-11",
     created_at: "2026-03-11T08:10:00Z",
     categories: { name: "Entertainment", color: "#f97316" },
@@ -157,6 +177,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "paid",
     invoice_id: "inv-002",
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-02-20",
     created_at: "2026-02-20T12:00:00Z",
     categories: { name: "Groceries", color: "#10b981" },
@@ -170,6 +192,8 @@ export const MOCK_TRANSACTIONS: Transaction[] = [
     is_invoicable: true,
     status: "paid",
     invoice_id: "inv-002",
+    account_id: "acc-001",
+    occurrence_id: null,
     date: "2026-02-15",
     created_at: "2026-02-15T14:00:00Z",
     categories: { name: "Clothing", color: "#ec4899" },
@@ -188,6 +212,8 @@ export const MOCK_PARENTAL_ROWS: ParentalViewRow[] = MOCK_TRANSACTIONS
     status: t.status,
     date: t.date,
     invoice_id: t.invoice_id,
+    account_id: "acc-001",
+    occurrence_id: null,
     month_label: "March 2026",
   }));
 
@@ -230,3 +256,83 @@ export const MOCK_PARENTAL_LINKS: ParentalLink[] = [
     created_at: "2026-01-02T00:00:00Z",
   },
 ];
+
+// ─── Mock Accounts ────────────────────────────────────────────
+export const MOCK_ACCOUNTS: Account[] = [
+  {
+    id: "acc-001",
+    name: "Current account",
+    type: "current",
+    opening_balance: 3000,
+    credit_limit: null,
+    is_default: true,
+    is_archived: false,
+    balance: 1840.5,
+  },
+  {
+    id: "acc-002",
+    name: "Credit card",
+    type: "credit_card",
+    opening_balance: 0,
+    credit_limit: 10000,
+    is_default: false,
+    is_archived: false,
+    balance: -1250,
+  },
+];
+
+// ─── Mock Schedules ───────────────────────────────────────────
+const MOCK_CYCLE: CycleSettings = { paydayDay: 25, paydayAdjust: "prev_business_day" };
+
+export const MOCK_SCHEDULES: Schedule[] = [
+  {
+    id: "sch-001", name: "Rent", amount: 4500, direction: "out", kind: "debit_order",
+    frequency: "monthly", day_of_month: 1, on_payday: false, month: null, weekday: null,
+    start_date: "2026-01-01", end_date: null, is_active: true, category_id: "cat-7",
+    account_id: "acc-001", auto_confirm: true, amount_is_estimate: false,
+  },
+  {
+    id: "sch-002", name: "Spotify", amount: 69.99, direction: "out", kind: "subscription",
+    frequency: "monthly", day_of_month: 10, on_payday: false, month: null, weekday: null,
+    start_date: "2026-01-01", end_date: null, is_active: true, category_id: "cat-8",
+    account_id: "acc-002", auto_confirm: true, amount_is_estimate: false,
+  },
+  {
+    id: "sch-003", name: "Electricity", amount: 600, direction: "out", kind: "debit_order",
+    frequency: "monthly", day_of_month: 15, on_payday: false, month: null, weekday: null,
+    start_date: "2026-01-01", end_date: null, is_active: true, category_id: "cat-9",
+    account_id: "acc-001", auto_confirm: false, amount_is_estimate: true,
+  },
+];
+
+/** Previous, current and next cycles with occurrences, for mock mode. */
+export function getMockScheduleView(): { today: string; cycles: CycleView[]; schedules: Schedule[] } {
+  const today = todayISO();
+  const cycles = [-1, 0, 1].map((n) => {
+    const c = getCycleOffset(today, MOCK_CYCLE, n);
+    const occurrences = MOCK_SCHEDULES.flatMap((s) =>
+      occurrenceDates(
+        {
+          frequency: s.frequency, dayOfMonth: s.day_of_month, onPayday: s.on_payday,
+          month: s.month, weekday: s.weekday, startDate: s.start_date, endDate: s.end_date,
+        },
+        c.start,
+        c.end,
+        MOCK_CYCLE
+      ).map((d) => {
+        const past = d <= today;
+        const status = past && s.auto_confirm ? ("done" as const) : ("upcoming" as const);
+        return {
+          id: `${s.id}-${d}`, schedule_id: s.id, name: s.name, kind: s.kind,
+          scheduled_date: d, due_date: d, expected_amount: s.amount,
+          actual_amount: status === "done" ? s.amount : null, status, is_override: false,
+          auto_confirm: s.auto_confirm, amount_is_estimate: s.amount_is_estimate,
+          transaction_id: null,
+          categories: MOCK_CATEGORIES.find((cat) => cat.id === s.category_id) ?? null,
+        };
+      })
+    ).sort((a, b) => a.due_date.localeCompare(b.due_date));
+    return { ...c, occurrences };
+  });
+  return { today, cycles, schedules: MOCK_SCHEDULES };
+}

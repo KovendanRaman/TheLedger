@@ -3,7 +3,7 @@
 import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { db } from "@/backend/lib/db";
-import { users } from "@/backend/lib/db/schema";
+import { users, accounts } from "@/backend/lib/db/schema";
 import { revalidatePath } from "next/cache";
 
 export async function registerUser(
@@ -28,12 +28,23 @@ export async function registerUser(
 
   const passwordHash = await bcrypt.hash(password, 12);
 
-  await db.insert(users).values({
-    email: email.toLowerCase().trim(),
-    passwordHash,
-    fullName: fullName.trim(),
-    appMode,
-  });
+  // Create the user and their default account together.
+  const userId = crypto.randomUUID();
+  await db.batch([
+    db.insert(users).values({
+      id: userId,
+      email: email.toLowerCase().trim(),
+      passwordHash,
+      fullName: fullName.trim(),
+      appMode,
+    }),
+    db.insert(accounts).values({
+      userId,
+      name: "Current account",
+      type: "current",
+      isDefault: true,
+    }),
+  ]);
 
   return { error: null };
 }

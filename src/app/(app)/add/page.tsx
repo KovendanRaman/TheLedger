@@ -7,6 +7,7 @@ import { addTransaction } from "@/backend/actions/transactions";
 import { getCategories } from "@/backend/actions/data";
 import { addIncome } from "@/backend/actions/allowance";
 import { todayISO } from "@/backend/lib/cycle";
+import { AccountSelect, useAccounts } from "@/frontend/components/account-select";
 import { Button } from "@/frontend/components/ui/button";
 import { Input } from "@/frontend/components/ui/input";
 import { Label } from "@/frontend/components/ui/label";
@@ -41,6 +42,8 @@ export default function AddTransactionPage() {
   const [isInvoicable, setIsInvoicable] = useState(false);
   const [date, setDate] = useState(todayISO());
   const [categories, setCategories] = useState<Category[]>([]);
+  const [accountId, setAccountId] = useState("");
+  const accounts = useAccounts(accountId, setAccountId);
 
   // Income State
   const [incAmount, setIncAmount] = useState("");
@@ -64,6 +67,7 @@ export default function AddTransactionPage() {
     fd.append("category_id", categoryId);
     fd.append("is_invoicable", String(isInvoicable));
     fd.append("date", date);
+    if (accountId) fd.append("account_id", accountId);
 
     startTransition(async () => {
       try {
@@ -93,6 +97,7 @@ export default function AddTransactionPage() {
     fd.append("source", incSource);
     fd.append("is_recurring", String(incRecurring));
     fd.append("date", incDate);
+    if (accountId) fd.append("account_id", accountId);
 
     startTransition(async () => {
       try {
@@ -217,6 +222,8 @@ export default function AddTransactionPage() {
             </Select>
           </div>
 
+          <AccountSelect accounts={accounts} value={accountId} onChange={setAccountId} />
+
           <div className="space-y-2">
             <Label htmlFor="date" className="text-muted-foreground font-semibold uppercase text-xs tracking-wider">Date</Label>
             <Input
@@ -321,6 +328,8 @@ export default function AddTransactionPage() {
               required
             />
           </div>
+
+          <AccountSelect id="incAccount" accounts={accounts} value={accountId} onChange={setAccountId} />
 
           <div className="space-y-2">
             <Label htmlFor="incDate" className="text-muted-foreground font-semibold uppercase text-xs tracking-wider">Date</Label>

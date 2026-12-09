@@ -9,8 +9,7 @@ import { BottomNav } from "@/frontend/components/bottom-nav";
 import { PageTransition } from "@/frontend/components/page-transition";
 import { IS_MOCK_MODE, MOCK_TRANSACTIONS, MOCK_CATEGORIES } from "@/backend/lib/mock-data";
 import { getUserTransactions, getCategories, getUserIncomes, getUserProfile } from "@/backend/actions/data";
-import { getRecurringExpenses } from "@/backend/actions/allowance";
-import type { Transaction, Category, RecurringExpense } from "@/backend/lib/types/database.types";
+import type { Transaction, Category } from "@/backend/lib/types/database.types";
 import type { ChartTooltipProps } from "@/frontend/components/chart-tooltip-types";
 import { formatCurrency } from "@/backend/lib/utils";
 import {
@@ -150,7 +149,6 @@ export default function AnalyticsPage() {
   const { appMode } = useAppMode();
   const [allTxns, setAllTxns] = useState<Transaction[]>([]);
   const [allIncomes, setAllIncomes] = useState<Awaited<ReturnType<typeof getUserIncomes>>>([]);
-  const [allDebits, setAllDebits] = useState<RecurringExpense[]>([]);
   const [categories, setCategories] = useState<Category[]>(MOCK_CATEGORIES);
   const [loading, setLoading] = useState(true);
   const [period, setPeriod] = useState<Period>("month");
@@ -200,24 +198,19 @@ export default function AnalyticsPage() {
           setAllIncomes([
              { id: "inc1", amount: 2500, source: "Allowance", date: new Date().toISOString(), is_recurring: true }
           ]);
-          setAllDebits([
-             { id: "deb1", user_id: "mock", name: "Spotify", amount: 60, billing_date: 10, is_active: true, created_at: new Date().toISOString() }
-          ]);
           setLoading(false);
         }
         return;
       }
-      const [txns, cats, incomes, debits] = await Promise.all([
+      const [txns, cats, incomes] = await Promise.all([
         getUserTransactions(),
         getCategories(),
         getUserIncomes(),
-        getRecurringExpenses(),
       ]);
       if (!cancelled) {
         setAllTxns(txns);
         setCategories(cats);
         setAllIncomes(incomes);
-        setAllDebits(debits);
         setLoading(false);
       }
     }
@@ -265,9 +258,12 @@ export default function AnalyticsPage() {
 
   // ─── KPIs ───────────────────────────────────────────────────────────────────
   const kpis = useMemo(() => {
-    let totalSpend = 0, billable = 0, personal = 0;
+    // Scheduled payments (debit orders etc.) are real transactions linked to a
+    // schedule occurrence: they count as fixed spend, everything else as variable.
+    let totalSpend = 0, billable = 0, personal = 0, totalFixedSpend = 0;
     for (const t of filteredTxns) {
       totalSpend += t.amount;
+      if (t.occurrence_id) totalFixedSpend += t.amount;
       if (t.is_invoicable) billable += t.amount;
       else personal += t.amount;
     }
@@ -276,16 +272,7 @@ export default function AnalyticsPage() {
       ? Math.max(1, differenceInDays(customRange.to, customRange.from) + 1)
       : 30;
 
-    let totalFixedSpend = 0;
-    const activeDebits = allDebits.filter(d => d.is_active);
-    for (const d of activeDebits) {
-       if (period === "month") totalFixedSpend += d.amount;
-       if (period === "year") totalFixedSpend += d.amount * 12;
-       if (period === "all") totalFixedSpend += d.amount * 6;
-       if (period === "custom") totalFixedSpend += d.amount * (customDays / 30);
-    }
-
-    const trueTotalSpend = totalSpend + totalFixedSpend;
+    const trueTotalSpend = totalSpend;
 
     let totalIncome = 0;
     for (const inc of filteredIncomes) {
@@ -314,7 +301,7 @@ export default function AnalyticsPage() {
 
     return { 
       totalSpend: trueTotalSpend, 
-      variableSpend: totalSpend,
+      variableSpend: totalSpend - totalFixedSpend,
       fixedSpend: totalFixedSpend,
       billableTotal: billable, 
       personalTotal: personal, 
@@ -323,7 +310,7 @@ export default function AnalyticsPage() {
       totalIncome,
       netCashflow: totalIncome - trueTotalSpend
     };
-  }, [filteredTxns, filteredIncomes, allDebits, period, customRange]);
+  }, [filteredTxns, filteredIncomes, period, customRange]);
 
   const { totalSpend, fixedSpend, billableTotal, personalTotal, billablePct, dailyAvg, totalIncome, netCashflow } = kpis;
 
@@ -356,17 +343,14 @@ export default function AnalyticsPage() {
 
     // Add recurring base to all buckets
     const recIncomeSum = filteredIncomes.filter(i => i.is_recurring).reduce((s, i) => s + i.amount, 0);
-    const recDebitSum = allDebits.filter(d => d.is_active).reduce((s, d) => s + d.amount, 0);
-    
-    Object.values(buckets).forEach(b => { 
-      b.totalIncome += recIncomeSum; 
-      b.totalSpend += recDebitSum;
+    Object.values(buckets).forEach(b => {
+      b.totalIncome += recIncomeSum;
     });
 
     return Object.entries(buckets)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([, v]) => v);
-  }, [filteredTxns, filteredIncomes, allDebits]);
+  }, [filteredTxns, filteredIncomes]);
 
   // ─── Category breakdown ─────────────────────────────────────────────────────
   const categoryData = useMemo(() => {
@@ -402,7 +386,7 @@ export default function AnalyticsPage() {
 
   const isEmpty = !loading && filteredTxns.length === 0 && appMode === "INVOICE";
   // For allowance mode, we might have incomes and debits but no transactions
-  const isAllowanceEmpty = !loading && filteredTxns.length === 0 && allIncomes.length === 0 && allDebits.length === 0;
+  const isAllowanceEmpty = !loading && filteredTxns.length === 0 && allIncomes.length === 0;
 
   // ─── PDF export ─────────────────────────────────────────────────────────────
   const periodLabel = useMemo(() => {

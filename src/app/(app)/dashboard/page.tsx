@@ -5,6 +5,7 @@ import { BottomNav } from "@/frontend/components/bottom-nav";
 import { LazyMoneyFlowChart, LazySpendingCategoryChart } from "@/frontend/components/dashboard-charts";
 import { PageTransition } from "@/frontend/components/page-transition";
 import { AllowanceDashboard } from "@/frontend/components/allowance-dashboard";
+import { syncSchedules } from "@/backend/actions/schedules";
 import {
   IS_MOCK_MODE,
   MOCK_PROFILE,
@@ -86,6 +87,8 @@ export default async function DashboardPage() {
     const session = await auth();
     if (!session?.user?.id) redirect("/login");
 
+    // Create due scheduled payments first so they show up in the totals.
+    await syncSchedules();
     const [profile, fetchedTxns] = await Promise.all([
       getUserProfile(),
       getUserTransactions(),
@@ -97,7 +100,8 @@ export default async function DashboardPage() {
 
     // Allowance mode: delegate to AllowanceDashboard
     if (appMode === "ALLOWANCE") {
-      const allowanceData = await getAllowanceDashboardData(session.user.id);
+      const allowanceData = await getAllowanceDashboardData();
+      if (!allowanceData) redirect("/login");
       const firstName = fullName?.split(" ")[0] ?? "Student";
 
       return (

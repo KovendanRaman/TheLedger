@@ -24,6 +24,7 @@ import { IS_MOCK_MODE, MOCK_CATEGORIES, MOCK_TRANSACTIONS } from "@/backend/lib/
 import { ChevronLeft, Receipt, Loader2, Save, Trash2, AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/backend/lib/utils";
+import { AccountSelect, useAccounts } from "@/frontend/components/account-select";
 
 export default function EditTransactionPage() {
   const params = useParams<{ id: string }>();
@@ -40,6 +41,8 @@ export default function EditTransactionPage() {
   const [date, setDate] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
   const [txn, setTxn] = useState<Transaction | null>(null);
+  const [accountId, setAccountId] = useState("");
+  const accounts = useAccounts(accountId, setAccountId, txn?.account_id);
 
   useEffect(() => {
     async function load() {
@@ -71,6 +74,7 @@ export default function EditTransactionPage() {
         setCategoryId(found.category_id ?? "");
         setIsInvoicable(found.is_invoicable);
         setDate(found.date.split("T")[0]);
+        if (found.account_id) setAccountId(found.account_id);
       }
       setLoading(false);
     }
@@ -85,6 +89,7 @@ export default function EditTransactionPage() {
     fd.append("category_id", categoryId);
     fd.append("is_invoicable", String(isInvoicable));
     fd.append("date", date);
+    if (accountId) fd.append("account_id", accountId);
 
     startTransition(async () => {
       try {
@@ -251,6 +256,8 @@ export default function EditTransactionPage() {
         </div>
 
         {/* Date */}
+        <AccountSelect accounts={accounts} value={accountId} onChange={setAccountId} />
+
         <div className="space-y-2">
           <Label htmlFor="date" className="text-muted-foreground font-semibold uppercase text-xs tracking-wider">Date</Label>
           <Input

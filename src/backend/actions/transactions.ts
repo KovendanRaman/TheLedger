@@ -4,8 +4,10 @@ import { eq, and, inArray } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/backend/lib/db";
-import { transactions, invoices } from "@/backend/lib/db/schema";
+import { transactions, invoices, scheduleOccurrences } from "@/backend/lib/db/schema";
 import { auth } from "@/backend/lib/auth";
+import { resolveAccountId } from "@/backend/lib/server/accounts";
+import { resolveCategoryId } from "@/backend/lib/server/occurrences";
 import { todayISO } from "@/backend/lib/cycle";
 import { getMonthLabel } from "@/backend/lib/utils";
 
@@ -21,7 +23,8 @@ export async function addTransaction(formData: FormData) {
 
   const amount = parseFloat(formData.get("amount") as string);
   const description = (formData.get("description") as string).trim();
-  const categoryId = (formData.get("category_id") as string) || null;
+  const categoryId = await resolveCategoryId(userId, formData.get("category_id") as string | null);
+  const accountId = await resolveAccountId(userId, formData.get("account_id") as string | null);
   const isInvoicable = formData.get("is_invoicable") === "true";
   const date = (formData.get("date") as string) || todayISO();
 
@@ -33,9 +36,10 @@ export async function addTransaction(formData: FormData) {
 
   await db.insert(transactions).values({
     userId,
-    amount: String(amount),
+    amount: amount.toFixed(2),
     description,
     categoryId,
+    accountId,
     isInvoicable,
     date,
     status,
@@ -51,7 +55,7 @@ export async function updateTransaction(id: string, formData: FormData) {
 
   const amount = parseFloat(formData.get("amount") as string);
   const description = (formData.get("description") as string).trim();
-  const categoryId = (formData.get("category_id") as string) || null;
+  const categoryId = await resolveCategoryId(userId, formData.get("category_id") as string | null);
   const isInvoicable = formData.get("is_invoicable") === "true";
   const date = (formData.get("date") as string) || todayISO();
 
@@ -63,7 +67,12 @@ export async function updateTransaction(id: string, formData: FormData) {
   // - Toggled ON  → if it was sitting as "paid" from personal, reset to "pending"
   // Fetch current record first so we can make the right decision.
   const [current] = await db
-    .select({ status: transactions.status, isInvoicable: transactions.isInvoicable })
+    .select({
+      status: transactions.status,
+      isInvoicable: transactions.isInvoicable,
+      occurrenceId: transactions.occurrenceId,
+      accountId: transactions.accountId,
+    })
     .from(transactions)
     .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
     .limit(1);
@@ -78,13 +87,34 @@ export async function updateTransaction(id: string, formData: FormData) {
     newStatus = "pending";
   }
 
-  const updated = await db
-    .update(transactions)
-    .set({ amount: String(amount), description, categoryId, isInvoicable, date, status: newStatus })
-    .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
-    .returning({ id: transactions.id });
+  // Forms that don't send an account keep the current one.
+  const accountId = formData.has("account_id")
+    ? await resolveAccountId(userId, formData.get("account_id") as string | null)
+    : current.accountId;
 
-  if (!updated[0]) throw new Error("Transaction not found or not authorised.");
+  const amountStr = amount.toFixed(2);
+  const updateTxn = db
+    .update(transactions)
+    .set({ amount: amountStr, description, categoryId, accountId, isInvoicable, date, status: newStatus })
+    .where(and(eq(transactions.id, id), eq(transactions.userId, userId)));
+
+  if (current.occurrenceId) {
+    // Keep the schedule occurrence's actual amount in step with its transaction.
+    await db.batch([
+      updateTxn,
+      db
+        .update(scheduleOccurrences)
+        .set({ actualAmount: amountStr })
+        .where(
+          and(
+            eq(scheduleOccurrences.id, current.occurrenceId),
+            eq(scheduleOccurrences.userId, userId)
+          )
+        ),
+    ]);
+  } else {
+    await updateTxn;
+  }
 
   revalidatePath("/dashboard");
   revalidatePath("/expenses");
@@ -96,16 +126,41 @@ export async function updateTransaction(id: string, formData: FormData) {
 export async function deleteTransaction(id: string) {
   const userId = await getAuthUserId();
 
-  const deleted = await db
-    .delete(transactions)
+  const [current] = await db
+    .select({ occurrenceId: transactions.occurrenceId })
+    .from(transactions)
     .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
-    .returning({ id: transactions.id });
+    .limit(1);
 
-  if (!deleted[0]) throw new Error("Transaction not found or not authorised.");
+  if (!current) throw new Error("Transaction not found or not authorised.");
+
+  const deleteTxn = db
+    .delete(transactions)
+    .where(and(eq(transactions.id, id), eq(transactions.userId, userId)));
+
+  if (current.occurrenceId) {
+    // Deleting a scheduled payment's transaction means it didn't happen: skip
+    // the occurrence so it stops counting (and isn't auto-confirmed again).
+    await db.batch([
+      deleteTxn,
+      db
+        .update(scheduleOccurrences)
+        .set({ status: "skipped", actualAmount: null })
+        .where(
+          and(
+            eq(scheduleOccurrences.id, current.occurrenceId),
+            eq(scheduleOccurrences.userId, userId)
+          )
+        ),
+    ]);
+  } else {
+    await deleteTxn;
+  }
 
   revalidatePath("/dashboard");
   revalidatePath("/expenses");
   revalidatePath("/analytics");
+  revalidatePath("/schedule");
 }
 
 // ─── Generate invoice from selected transactions ─────────────

@@ -20,7 +20,8 @@ export default async function AppLayout({
     >
       <AppModeProvider
         appMode={profile?.appMode ?? "INVOICE"}
-        allowanceResetDay={profile?.allowanceResetDay ?? 1}
+        paydayDay={profile?.paydayDay ?? 25}
+        paydayAdjust={profile?.paydayAdjust ?? "prev_business_day"}
       >
         <div className="min-h-screen bg-[#F4F5FB] dark:bg-[#0f0f14] flex flex-row transition-colors duration-300">
           <Sidebar />

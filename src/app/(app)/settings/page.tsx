@@ -8,22 +8,19 @@ import { updateSharingEnabled } from "@/backend/actions/auth";
 import { todayISO } from "@/backend/lib/cycle";
 import {
   updateAppMode,
-  updateAllowanceResetDay,
+  updatePaydaySettings,
   getIncomes,
   addIncome,
   updateIncome,
   deleteIncome,
-  getRecurringExpenses,
-  addRecurringExpense,
-  updateRecurringExpense,
-  deleteRecurringExpense,
-  toggleRecurringExpense,
 } from "@/backend/actions/allowance";
+import { AccountsSettings } from "@/frontend/components/accounts-settings";
+import Link from "next/link";
 import { BottomNav } from "@/frontend/components/bottom-nav";
 import { Switch } from "@/frontend/components/ui/switch";
 import { Label } from "@/frontend/components/ui/label";
 import { PageTransition } from "@/frontend/components/page-transition";
-import type { UserProfile, ParentalLink, Income, RecurringExpense, AppMode } from "@/backend/lib/types/database.types";
+import type { UserProfile, ParentalLink, Income, AppMode, PaydayAdjust } from "@/backend/lib/types/database.types";
 import { IS_MOCK_MODE, MOCK_PROFILE, MOCK_PARENTAL_LINKS } from "@/backend/lib/mock-data";
 import {
   createParentalLink,
@@ -34,7 +31,7 @@ import {
   Share2, Copy, ExternalLink, Loader2, Shield, LogOut,
   BookOpen, Plus, Trash2, Check, Pencil, X, Link2,
   Sun, Moon, Layers, TrendingUp, AlertTriangle,
-  CalendarDays, RefreshCw, DollarSign,
+  CalendarDays, RefreshCw, DollarSign, ArrowRight,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/backend/lib/utils";
@@ -265,209 +262,6 @@ function AddIncomeForm({ onAdd, onCancel }: { onAdd: (i: Income) => void; onCanc
         >
           {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
           Add Income
-        </button>
-        <button onClick={onCancel} className="px-4 h-10 rounded-xl bg-white dark:bg-[#1a1a2e] border border-border/60 dark:border-white/10 text-[13px] font-semibold text-muted-foreground hover:bg-muted/40 transition-all">
-          Cancel
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ─── Debit Order Card ─────────────────────────────────────────
-function DebitOrderCard({
-  item,
-  onDelete,
-  onUpdated,
-}: {
-  item: RecurringExpense;
-  onDelete: (id: string) => void;
-  onUpdated: (updated: RecurringExpense) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(item.name);
-  const [amount, setAmount] = useState(String(item.amount));
-  const [billingDate, setBillingDate] = useState(String(item.billing_date));
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [isPending, startTransition] = useTransition();
-
-  function handleSave() {
-    startTransition(async () => {
-      const fd = new FormData();
-      fd.append("name", name);
-      fd.append("amount", amount);
-      fd.append("billing_date", billingDate);
-      fd.append("is_active", String(item.is_active));
-      const { error } = await updateRecurringExpense(item.id, fd);
-      if (error) { toast.error(error); return; }
-      onUpdated({ ...item, name, amount: parseFloat(amount), billing_date: parseInt(billingDate) });
-      setEditing(false);
-      toast.success("Debit order updated.");
-    });
-  }
-
-  function handleToggle(active: boolean) {
-    startTransition(async () => {
-      const { error } = await toggleRecurringExpense(item.id, active);
-      if (error) { toast.error(error); return; }
-      onUpdated({ ...item, is_active: active });
-    });
-  }
-
-  function handleDelete() {
-    startTransition(async () => {
-      const { error } = await deleteRecurringExpense(item.id);
-      if (error) { toast.error(error); return; }
-      onDelete(item.id);
-      toast.success("Debit order removed.");
-    });
-  }
-
-  return (
-    <div className="rounded-[1.25rem] border border-border/50 dark:border-white/10 bg-secondary/20 dark:bg-white/5 overflow-hidden">
-      <div className="flex items-center gap-2 px-4 py-3 bg-white dark:bg-[#1a1a2e]">
-        <RefreshCw className="h-4 w-4 text-violet-500 flex-shrink-0" />
-        {editing ? (
-          <>
-            <input
-              autoFocus
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="flex-1 text-[14px] font-semibold bg-transparent border-b border-primary outline-none py-0.5"
-              placeholder="Debit order name"
-              maxLength={60}
-            />
-            <button onClick={handleSave} disabled={isPending} className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 transition-colors">
-              {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-            </button>
-            <button onClick={() => { setEditing(false); setName(item.name); setAmount(String(item.amount)); }} className="p-1.5 rounded-lg text-muted-foreground hover:bg-muted/50 transition-colors">
-              <X className="h-4 w-4" />
-            </button>
-          </>
-        ) : (
-          <>
-            <span className="flex-1 text-[14px] font-semibold text-foreground truncate">{item.name}</span>
-            <span className="text-[13px] font-bold font-mono text-foreground mr-1">{formatCurrency(item.amount)}</span>
-            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-500/10 text-violet-600 dark:text-violet-400 mr-1">Day {item.billing_date}</span>
-            <Switch
-              checked={item.is_active}
-              onCheckedChange={handleToggle}
-              disabled={isPending}
-            />
-            <button onClick={() => setEditing(true)} className="p-1.5 rounded-lg text-muted-foreground hover:bg-muted/50 transition-colors"><Pencil className="h-3.5 w-3.5" /></button>
-            {confirmDelete ? (
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12px] font-medium text-destructive">Remove?</span>
-                <button onClick={handleDelete} disabled={isPending} className="px-2.5 py-1 rounded-lg bg-destructive text-white text-[12px] font-bold">
-                  {isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : "Yes"}
-                </button>
-                <button onClick={() => setConfirmDelete(false)} className="px-2.5 py-1 rounded-lg bg-muted text-[12px] font-bold">No</button>
-              </div>
-            ) : (
-              <button onClick={() => setConfirmDelete(true)} className="p-1.5 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"><Trash2 className="h-3.5 w-3.5" /></button>
-            )}
-          </>
-        )}
-      </div>
-      {editing && (
-        <div className="px-4 py-3 space-y-2">
-          <div className="flex gap-2">
-            <div className="flex-1 relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">R</span>
-              <input
-                type="number"
-                step="0.01"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="w-full h-10 pl-7 pr-3 rounded-xl border border-border/50 bg-white dark:bg-[#0f0f14] text-[14px] font-semibold outline-none focus:ring-2 focus:ring-primary/20"
-                placeholder="Amount"
-              />
-            </div>
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-[11px] font-semibold">Day</span>
-              <input
-                type="number"
-                min={1}
-                max={28}
-                value={billingDate}
-                onChange={(e) => setBillingDate(e.target.value)}
-                className="w-24 h-10 pl-10 pr-3 rounded-xl border border-border/50 bg-white dark:bg-[#0f0f14] text-[14px] font-semibold outline-none focus:ring-2 focus:ring-primary/20"
-              />
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Add Debit Order Form ─────────────────────────────────────
-function AddDebitForm({ onAdd, onCancel }: { onAdd: (r: RecurringExpense) => void; onCancel: () => void }) {
-  const [name, setName] = useState("");
-  const [amount, setAmount] = useState("");
-  const [billingDate, setBillingDate] = useState("1");
-  const [isPending, startTransition] = useTransition();
-
-  function handleCreate() {
-    if (!name.trim() || !amount) return;
-    startTransition(async () => {
-      const fd = new FormData();
-      fd.append("name", name.trim());
-      fd.append("amount", amount);
-      fd.append("billing_date", billingDate);
-      fd.append("is_active", "true");
-      const { error } = await addRecurringExpense(fd);
-      if (error) { toast.error(error); return; }
-      const debits = await getRecurringExpenses();
-      const newest = debits[debits.length - 1];
-      if (newest) onAdd(newest);
-      toast.success("Debit order added!");
-    });
-  }
-
-  return (
-    <div className="rounded-[1.25rem] border border-primary/30 bg-primary/5 p-4 space-y-3">
-      <p className="text-[13px] font-semibold text-foreground">New debit order</p>
-      <input
-        autoFocus
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="e.g. Netflix, Gym, Insurance…"
-        maxLength={60}
-        className="w-full h-11 px-4 rounded-xl bg-white dark:bg-[#1a1a2e] border border-border/60 dark:border-white/10 text-[14px] font-medium placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 shadow-sm"
-      />
-      <div className="flex gap-2">
-        <div className="flex-1 relative">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">R</span>
-          <input
-            type="number"
-            step="0.01"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className="w-full h-11 pl-7 pr-3 rounded-xl bg-white dark:bg-[#1a1a2e] border border-border/60 dark:border-white/10 text-[14px] font-semibold outline-none focus:ring-2 focus:ring-primary/20 shadow-sm"
-            placeholder="0.00"
-          />
-        </div>
-        <div className="relative">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-[11px] font-semibold">Day</span>
-          <input
-            type="number"
-            min={1}
-            max={28}
-            value={billingDate}
-            onChange={(e) => setBillingDate(e.target.value)}
-            className="w-24 h-11 pl-10 pr-3 rounded-xl bg-white dark:bg-[#1a1a2e] border border-border/60 dark:border-white/10 text-[14px] font-semibold outline-none focus:ring-2 focus:ring-primary/20 shadow-sm"
-          />
-        </div>
-      </div>
-      <div className="flex gap-2">
-        <button
-          onClick={handleCreate}
-          disabled={isPending || !name.trim() || !amount}
-          className="flex-1 h-10 rounded-xl gradient-primary text-white text-[13px] font-bold disabled:opacity-50 flex items-center justify-center gap-2"
-        >
-          {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-          Add Debit Order
         </button>
         <button onClick={onCancel} className="px-4 h-10 rounded-xl bg-white dark:bg-[#1a1a2e] border border-border/60 dark:border-white/10 text-[13px] font-semibold text-muted-foreground hover:bg-muted/40 transition-all">
           Cancel
@@ -720,37 +514,37 @@ export default function SettingsPage() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [links, setLinks] = useState<ParentalLink[]>([]);
   const [incomeList, setIncomeList] = useState<Income[]>([]);
-  const [debitList, setDebitList] = useState<RecurringExpense[]>([]);
   const [loading, setLoading] = useState(true);
   const [sharingPending, startSharingTransition] = useTransition();
   const [modePending, startModeTransition] = useTransition();
-  const [resetDayPending, startResetDayTransition] = useTransition();
+  const [paydayPending, startPaydayTransition] = useTransition();
   const [showAddForm, setShowAddForm] = useState(false);
   const [showAddIncome, setShowAddIncome] = useState(false);
-  const [showAddDebit, setShowAddDebit] = useState(false);
   const [pendingMode, setPendingMode] = useState<AppMode | null>(null);
-  const [resetDayInput, setResetDayInput] = useState("1");
+  const [paydayInput, setPaydayInput] = useState("25");
+  const [paydayAdjust, setPaydayAdjust] = useState<PaydayAdjust>("prev_business_day");
 
   useEffect(() => {
     async function load() {
       setLoading(true);
       if (IS_MOCK_MODE) {
-        setProfile({ id: MOCK_PROFILE.id, email: MOCK_PROFILE.email, full_name: MOCK_PROFILE.full_name, is_sharing_enabled: MOCK_PROFILE.is_sharing_enabled, theme: MOCK_PROFILE.theme, appMode: "INVOICE", allowanceResetDay: 1 });
+        setProfile({ id: MOCK_PROFILE.id, email: MOCK_PROFILE.email, full_name: MOCK_PROFILE.full_name, is_sharing_enabled: MOCK_PROFILE.is_sharing_enabled, theme: MOCK_PROFILE.theme, appMode: "INVOICE", paydayDay: MOCK_PROFILE.paydayDay, paydayAdjust: MOCK_PROFILE.paydayAdjust });
         setLinks(MOCK_PARENTAL_LINKS);
         setLoading(false);
         return;
       }
-      const [profileData, linksData, incomesData, debitsData] = await Promise.all([
+      const [profileData, linksData, incomesData] = await Promise.all([
         getUserProfile(),
         getParentalLinksForUser(),
         getIncomes(),
-        getRecurringExpenses(),
       ]);
       setProfile(profileData);
       setLinks(linksData);
       setIncomeList(incomesData);
-      setDebitList(debitsData);
-      if (profileData?.allowanceResetDay) setResetDayInput(String(profileData.allowanceResetDay));
+      if (profileData) {
+        setPaydayInput(String(profileData.paydayDay));
+        setPaydayAdjust(profileData.paydayAdjust);
+      }
       setLoading(false);
     }
     load();
@@ -794,19 +588,25 @@ export default function SettingsPage() {
     });
   }
 
-  function saveResetDay() {
-    const day = parseInt(resetDayInput, 10);
-    if (isNaN(day) || day < 1 || day > 28) {
-      toast.error("Reset day must be between 1 and 28.");
+  function savePayday(adjust: PaydayAdjust = paydayAdjust) {
+    const day = parseInt(paydayInput, 10);
+    if (isNaN(day) || day < 1 || day > 31) {
+      toast.error("Payday must be a day from 1 to 31.");
       return;
     }
-    startResetDayTransition(async () => {
-      const { error } = await updateAllowanceResetDay(day);
+    if (IS_MOCK_MODE) {
+      toast.info("[Mock] Connect a database to change payday.");
+      return;
+    }
+    startPaydayTransition(async () => {
+      const { error } = await updatePaydaySettings(day, adjust);
       if (error) {
         toast.error(error);
       } else {
-        setProfile((p) => p ? { ...p, allowanceResetDay: day } : p);
-        toast.success("Reset day saved.");
+        setPaydayAdjust(adjust);
+        setProfile((p) => p ? { ...p, paydayDay: day, paydayAdjust: adjust } : p);
+        toast.success("Payday saved.");
+        router.refresh();
       }
     });
   }
@@ -900,28 +700,42 @@ export default function SettingsPage() {
           {!loading && appMode === "ALLOWANCE" && (
             <div className="space-y-5 border-t border-border/40 pt-5">
 
-              {/* Reset Day */}
+              {/* Payday */}
               <div>
-                <p className="text-[13px] font-bold text-foreground mb-1">Billing Cycle Reset Day</p>
-                <p className="text-[12px] text-muted-foreground mb-3">The day of the month your budget cycle starts (1–28).</p>
+                <p className="text-[13px] font-bold text-foreground mb-1">Payday</p>
+                <p className="text-[12px] text-muted-foreground mb-3">
+                  Your budget cycle runs from one payday to the next. A day past the end of a
+                  short month (e.g. 31) falls on its last day.
+                </p>
                 <div className="flex gap-2">
                   <input
-                    id="reset-day"
+                    id="payday-day"
                     type="number"
                     min={1}
-                    max={28}
-                    value={resetDayInput}
-                    onChange={(e) => setResetDayInput(e.target.value)}
+                    max={31}
+                    value={paydayInput}
+                    onChange={(e) => setPaydayInput(e.target.value)}
                     className="w-28 h-11 px-4 rounded-xl bg-background border border-border/60 dark:border-white/10 text-[15px] font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
                   />
                   <button
-                    onClick={saveResetDay}
-                    disabled={resetDayPending}
+                    onClick={() => savePayday()}
+                    disabled={paydayPending}
                     className="flex items-center gap-2 h-11 px-5 rounded-xl gradient-primary text-white text-[13px] font-bold disabled:opacity-50"
                   >
-                    {resetDayPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                    {paydayPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
                     Save
                   </button>
+                </div>
+                <div className="flex items-center justify-between gap-3 mt-3">
+                  <Label htmlFor="payday-adjust" className="text-[13px] font-medium text-foreground">
+                    If payday falls on a weekend, use the Friday before
+                  </Label>
+                  <Switch
+                    id="payday-adjust"
+                    checked={paydayAdjust === "prev_business_day"}
+                    disabled={paydayPending}
+                    onCheckedChange={(on) => savePayday(on ? "prev_business_day" : "none")}
+                  />
                 </div>
               </div>
 
@@ -963,47 +777,25 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              {/* Debit Orders */}
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <div>
-                    <p className="text-[13px] font-bold text-foreground">Debit Orders</p>
-                    <p className="text-[12px] text-muted-foreground">Fixed monthly obligations</p>
-                  </div>
-                  {!showAddDebit && (
-                    <button
-                      onClick={() => setShowAddDebit(true)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold border border-border/60 bg-white dark:bg-[#0f0f14] hover:border-primary/40 hover:text-primary transition-all"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add
-                    </button>
-                  )}
+              {/* Debit orders now live in Schedule */}
+              <Link
+                href="/schedule"
+                className="flex items-center gap-3 rounded-2xl border border-border/40 dark:border-white/10 p-4 hover:border-primary/40 transition-colors"
+              >
+                <RefreshCw className="h-4 w-4 text-violet-500 flex-shrink-0" />
+                <div className="flex-1">
+                  <p className="text-[13px] font-bold text-foreground">Debit orders &amp; subscriptions</p>
+                  <p className="text-[12px] text-muted-foreground">Manage them on the Schedule page</p>
                 </div>
-                <div className="space-y-2">
-                  {debitList.map((d) => (
-                    <DebitOrderCard
-                      key={d.id}
-                      item={d}
-                      onDelete={(id) => setDebitList((prev) => prev.filter((r) => r.id !== id))}
-                      onUpdated={(updated) => setDebitList((prev) => prev.map((r) => r.id === updated.id ? updated : r))}
-                    />
-                  ))}
-                  {debitList.length === 0 && !showAddDebit && (
-                    <p className="text-[13px] text-muted-foreground text-center py-3">No debit orders yet.</p>
-                  )}
-                  {showAddDebit && (
-                    <AddDebitForm
-                      onAdd={(d) => { setDebitList((prev) => [...prev, d].sort((a, b) => a.billing_date - b.billing_date)); setShowAddDebit(false); }}
-                      onCancel={() => setShowAddDebit(false)}
-                    />
-                  )}
-                </div>
-              </div>
+                <ArrowRight className="h-4 w-4 text-muted-foreground" />
+              </Link>
 
             </div>
           )}
         </div>
+
+        {/* ── Accounts ── */}
+        <AccountsSettings />
 
         {/* ── Parental Sharing Card ── */}
         <div className="rounded-[1.5rem] bg-white dark:bg-[#1a1a2e] border border-border/50 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-5 space-y-5">

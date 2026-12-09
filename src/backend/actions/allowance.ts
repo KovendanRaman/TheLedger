@@ -3,10 +3,11 @@
 import { eq, and, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/backend/lib/db";
-import { users, incomes, recurringExpenses } from "@/backend/lib/db/schema";
+import { users, incomes } from "@/backend/lib/db/schema";
 import { auth } from "@/backend/lib/auth";
 import { todayISO } from "@/backend/lib/cycle";
-import type { AppMode, Income, RecurringExpense } from "@/backend/lib/types/database.types";
+import type { AppMode, Income, PaydayAdjust } from "@/backend/lib/types/database.types";
+import { resolveAccountId } from "@/backend/lib/server/accounts";
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -16,9 +17,6 @@ async function getAuthUserId(): Promise<string> {
   return session.user.id;
 }
 
-function clampResetDay(day: number): number {
-  return Math.max(1, Math.min(28, Math.round(day)));
-}
 
 // ─── App Mode ─────────────────────────────────────────────────
 
@@ -36,20 +34,30 @@ export async function updateAppMode(
   }
 }
 
-export async function updateAllowanceResetDay(
-  day: number
+/**
+ * Sets payday (1–31, clamped to short months) and whether a weekend payday
+ * moves back to Friday. Pay cycles run from one payday to the next.
+ */
+export async function updatePaydaySettings(
+  day: number,
+  adjust: PaydayAdjust
 ): Promise<{ error?: string }> {
   try {
     const userId = await getAuthUserId();
+    if (!Number.isInteger(day) || day < 1 || day > 31) {
+      throw new Error("Payday must be a day from 1 to 31.");
+    }
+    if (adjust !== "none" && adjust !== "prev_business_day") throw new Error("Invalid option.");
     await db
       .update(users)
-      .set({ allowanceResetDay: clampResetDay(day) })
+      .set({ paydayDay: day, paydayAdjust: adjust })
       .where(eq(users.id, userId));
     revalidatePath("/dashboard");
     revalidatePath("/settings");
+    revalidatePath("/schedule");
     return {};
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "Failed to update reset day." };
+    return { error: err instanceof Error ? err.message : "Failed to update payday." };
   }
 }
 
@@ -69,6 +77,7 @@ export async function getIncomes(): Promise<Income[]> {
     amount: Number(r.amount),
     source: r.source,
     is_recurring: r.isRecurring,
+    account_id: r.accountId,
     date: r.date,
     created_at: r.createdAt.toISOString(),
   }));
@@ -85,7 +94,10 @@ export async function addIncome(formData: FormData): Promise<{ error?: string }>
     if (isNaN(amount) || amount <= 0) throw new Error("Invalid amount.");
     if (!source) throw new Error("Source is required.");
 
-    await db.insert(incomes).values({ userId, amount: String(amount), source, isRecurring, date });
+    const accountId = await resolveAccountId(userId, formData.get("account_id") as string | null);
+    await db
+      .insert(incomes)
+      .values({ userId, amount: amount.toFixed(2), source, isRecurring, date, accountId });
     revalidatePath("/dashboard");
     revalidatePath("/settings");
     return {};
@@ -110,7 +122,16 @@ export async function updateIncome(
 
     const updated = await db
       .update(incomes)
-      .set({ amount: String(amount), source, isRecurring, date })
+      .set({
+        amount: amount.toFixed(2),
+        source,
+        isRecurring,
+        date,
+        // Forms that don't send an account keep the current one.
+        ...(formData.has("account_id")
+          ? { accountId: await resolveAccountId(userId, formData.get("account_id") as string | null) }
+          : {}),
+      })
       .where(and(eq(incomes.id, id), eq(incomes.userId, userId)))
       .returning({ id: incomes.id });
 
@@ -137,122 +158,5 @@ export async function deleteIncome(id: string): Promise<{ error?: string }> {
     return {};
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Failed to delete income." };
-  }
-}
-
-// ─── Recurring Expenses (Debit Orders) ───────────────────────
-
-export async function getRecurringExpenses(): Promise<RecurringExpense[]> {
-  const userId = await getAuthUserId();
-  const rows = await db
-    .select()
-    .from(recurringExpenses)
-    .where(eq(recurringExpenses.userId, userId))
-    .orderBy(recurringExpenses.billingDate);
-
-  return rows.map((r) => ({
-    id: r.id,
-    user_id: r.userId,
-    name: r.name,
-    amount: Number(r.amount),
-    billing_date: r.billingDate,
-    is_active: r.isActive,
-    created_at: r.createdAt.toISOString(),
-  }));
-}
-
-export async function addRecurringExpense(
-  formData: FormData
-): Promise<{ error?: string }> {
-  try {
-    const userId = await getAuthUserId();
-    const amount = parseFloat(formData.get("amount") as string);
-    const name = (formData.get("name") as string).trim();
-    const billingDate = clampResetDay(parseInt(formData.get("billing_date") as string, 10));
-    const isActive = formData.get("is_active") !== "false";
-
-    if (isNaN(amount) || amount <= 0) throw new Error("Invalid amount.");
-    if (!name) throw new Error("Name is required.");
-
-    await db
-      .insert(recurringExpenses)
-      .values({ userId, name, amount: String(amount), billingDate, isActive });
-    revalidatePath("/dashboard");
-    revalidatePath("/settings");
-    return {};
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : "Failed to add debit order." };
-  }
-}
-
-export async function updateRecurringExpense(
-  id: string,
-  formData: FormData
-): Promise<{ error?: string }> {
-  try {
-    const userId = await getAuthUserId();
-    const amount = parseFloat(formData.get("amount") as string);
-    const name = (formData.get("name") as string).trim();
-    const billingDate = clampResetDay(parseInt(formData.get("billing_date") as string, 10));
-    const isActive = formData.get("is_active") !== "false";
-
-    if (isNaN(amount) || amount <= 0) throw new Error("Invalid amount.");
-    if (!name) throw new Error("Name is required.");
-
-    const updated = await db
-      .update(recurringExpenses)
-      .set({ name, amount: String(amount), billingDate, isActive })
-      .where(
-        and(eq(recurringExpenses.id, id), eq(recurringExpenses.userId, userId))
-      )
-      .returning({ id: recurringExpenses.id });
-
-    if (!updated[0]) throw new Error("Debit order not found or not authorised.");
-    revalidatePath("/dashboard");
-    revalidatePath("/settings");
-    return {};
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : "Failed to update debit order." };
-  }
-}
-
-export async function deleteRecurringExpense(
-  id: string
-): Promise<{ error?: string }> {
-  try {
-    const userId = await getAuthUserId();
-    const deleted = await db
-      .delete(recurringExpenses)
-      .where(
-        and(eq(recurringExpenses.id, id), eq(recurringExpenses.userId, userId))
-      )
-      .returning({ id: recurringExpenses.id });
-
-    if (!deleted[0]) throw new Error("Debit order not found or not authorised.");
-    revalidatePath("/dashboard");
-    revalidatePath("/settings");
-    return {};
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : "Failed to delete debit order." };
-  }
-}
-
-export async function toggleRecurringExpense(
-  id: string,
-  isActive: boolean
-): Promise<{ error?: string }> {
-  try {
-    const userId = await getAuthUserId();
-    await db
-      .update(recurringExpenses)
-      .set({ isActive })
-      .where(
-        and(eq(recurringExpenses.id, id), eq(recurringExpenses.userId, userId))
-      );
-    revalidatePath("/dashboard");
-    revalidatePath("/settings");
-    return {};
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : "Failed to toggle debit order." };
   }
 }

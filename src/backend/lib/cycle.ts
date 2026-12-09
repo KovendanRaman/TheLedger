@@ -40,7 +40,8 @@ const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 // ─── Primitive date helpers ───────────────────────────────────
 
-function parse(date: ISODate): { y: number; m: number; d: number } {
+/** Parses and validates a `YYYY-MM-DD` date. Throws RangeError if invalid. */
+export function parseISODate(date: ISODate): { y: number; m: number; d: number } {
   const match = ISO_RE.exec(date);
   if (!match) throw new RangeError(`Invalid date "${date}" (expected YYYY-MM-DD).`);
   const y = Number(match[1]);
@@ -53,25 +54,26 @@ function parse(date: ISODate): { y: number; m: number; d: number } {
 }
 
 function toUTC(date: ISODate): number {
-  const { y, m, d } = parse(date);
+  const { y, m, d } = parseISODate(date);
   return Date.UTC(y, m - 1, d);
 }
 
 function fromUTC(ms: number): ISODate {
   const dt = new Date(ms);
-  return format(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+  return formatISODate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
 }
 
-function format(y: number, m: number, d: number): ISODate {
+/** Formats (year, month 1–12, day) as `YYYY-MM-DD`. */
+export function formatISODate(y: number, m: number, d: number): ISODate {
   return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
-function daysInMonth(y: number, m: number): number {
+export function daysInMonth(y: number, m: number): number {
   return new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
 
 /** Month arithmetic on (year, month 1–12). */
-function shiftMonth(y: number, m: number, n: number): { y: number; m: number } {
+export function shiftMonth(y: number, m: number, n: number): { y: number; m: number } {
   const idx = y * 12 + (m - 1) + n;
   return { y: Math.floor(idx / 12), m: (idx % 12) + 1 };
 }
@@ -121,8 +123,8 @@ export function paydayFor(year: number, month: number, settings: CycleSettings):
 }
 
 function label(start: ISODate, endExclusive: ISODate): string {
-  const a = parse(start);
-  const b = parse(addDays(endExclusive, -1));
+  const a = parseISODate(start);
+  const b = parseISODate(addDays(endExclusive, -1));
   const left = a.y === b.y ? `${a.d} ${MONTHS[a.m - 1]}` : `${a.d} ${MONTHS[a.m - 1]} ${a.y}`;
   return `${left} – ${b.d} ${MONTHS[b.m - 1]} ${b.y}`;
 }
@@ -130,7 +132,7 @@ function label(start: ISODate, endExclusive: ISODate): string {
 /** The pay cycle that contains `date`. */
 export function getCycle(date: ISODate, settings: CycleSettings): Cycle {
   validate(settings);
-  const { y, m } = parse(date);
+  const { y, m } = parseISODate(date);
 
   // Start from this month's payday and walk until start <= date < end.
   // An adjusted payday can fall in the previous month (e.g. payday 1 on a

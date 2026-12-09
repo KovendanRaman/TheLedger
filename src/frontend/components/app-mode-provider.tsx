@@ -1,29 +1,28 @@
 "use client";
 
 import React, { createContext, useContext } from "react";
-import type { AppMode } from "@/backend/lib/types/database.types";
+import type { AppMode, PaydayAdjust } from "@/backend/lib/types/database.types";
 
 interface AppModeContextValue {
   appMode: AppMode;
-  allowanceResetDay: number;
+  paydayDay: number;
+  paydayAdjust: PaydayAdjust;
 }
 
 const AppModeContext = createContext<AppModeContextValue>({
   appMode: "INVOICE",
-  allowanceResetDay: 1,
+  paydayDay: 25,
+  paydayAdjust: "prev_business_day",
 });
 
 export function AppModeProvider({
   appMode,
-  allowanceResetDay,
+  paydayDay,
+  paydayAdjust,
   children,
-}: {
-  appMode: AppMode;
-  allowanceResetDay: number;
-  children: React.ReactNode;
-}) {
+}: AppModeContextValue & { children: React.ReactNode }) {
   return (
-    <AppModeContext.Provider value={{ appMode, allowanceResetDay }}>
+    <AppModeContext.Provider value={{ appMode, paydayDay, paydayAdjust }}>
       {children}
     </AppModeContext.Provider>
   );

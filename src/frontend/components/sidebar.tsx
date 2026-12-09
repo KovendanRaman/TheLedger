@@ -17,6 +17,7 @@ import {
   Sun,
   Pin,
   PinOff,
+  CalendarClock,
 } from "lucide-react";
 
 export function Sidebar() {
@@ -38,6 +39,7 @@ export function Sidebar() {
   const navItems = [
     { href: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
     { href: "/expenses", icon: ArrowLeftRight, label: "Transactions" },
+    { href: "/schedule", icon: CalendarClock, label: "Schedule" },
     { href: "/invoices", icon: FileText, label: "Statements" },
     { href: "/analytics", icon: PieChart, label: "Analytics" },
     { href: "/settings", icon: Settings, label: "Settings" },
