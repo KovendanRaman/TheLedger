@@ -112,7 +112,7 @@ export default async function DashboardPage() {
             </Link>
           </div>
 
-          <AllowanceDashboard data={allowanceData} firstName={firstName} />
+          <AllowanceDashboard data={allowanceData} />
 
           <MobileSettingsLink />
           <BottomNav className="lg:hidden" />

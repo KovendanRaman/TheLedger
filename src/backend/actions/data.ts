@@ -1,6 +1,6 @@
 "use server";
 
-import { eq, and, or, isNull, desc, gte, lte, sum } from "drizzle-orm";
+import { eq, and, or, isNull, desc, gte, lt } from "drizzle-orm";
 import { db } from "@/backend/lib/db";
 import {
   transactions,
@@ -20,7 +20,7 @@ import type {
   ParentalLink,
   AllowanceDashboardData,
 } from "@/backend/lib/types/database.types";
-import { getBillingCycle } from "@/backend/lib/dates";
+import { addDays, getCycle, todayISO } from "@/backend/lib/cycle";
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -328,10 +328,11 @@ export async function getAllowanceDashboardData(
     .limit(1);
 
   const resetDay = userRow?.allowanceResetDay ?? 1;
-  const { startDate, endDate } = getBillingCycle(new Date(), resetDay);
-
-  const startStr = startDate.toISOString().split("T")[0];
-  const endStr = endDate.toISOString().split("T")[0];
+  // Cycle bounds as plain dates in Africa/Johannesburg: start inclusive, end exclusive.
+  const { start: startStr, end: endStr } = getCycle(todayISO(), {
+    paydayDay: resetDay,
+    paydayAdjust: "none",
+  });
 
   const [incomeRows, recurringRows, txnRows] = await Promise.all([
     // Income within the billing cycle
@@ -342,7 +343,7 @@ export async function getAllowanceDashboardData(
         and(
           eq(incomes.userId, userId),
           gte(incomes.date, startStr),
-          lte(incomes.date, endStr)
+          lt(incomes.date, endStr)
         )
       ),
     // Active recurring expenses (debit orders)
@@ -377,7 +378,7 @@ export async function getAllowanceDashboardData(
         and(
           eq(transactions.userId, userId),
           gte(transactions.date, startStr),
-          lte(transactions.date, endStr)
+          lt(transactions.date, endStr)
         )
       )
       .orderBy(desc(transactions.createdAt))
@@ -421,7 +422,7 @@ export async function getAllowanceDashboardData(
     obligations,
     variableSpend,
     cycleStart: startStr,
-    cycleEnd: endStr,
+    cycleEnd: addDays(endStr, -1), // inclusive last day, for display
     recentTxns: mappedTxns,
     recurringExpenses: mappedRecurring,
   };

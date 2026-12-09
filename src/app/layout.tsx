@@ -5,7 +5,7 @@ import { Toaster } from "@/frontend/components/ui/sonner";
 import { AuthSessionProvider } from "@/frontend/components/session-provider";
 import { NavigationLoader } from "@/frontend/components/navigation-loader";
 import "@/frontend/styles/globals.css";
-import { cn } from "@/lib/utils";
+import { cn } from "@/backend/lib/utils";
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 

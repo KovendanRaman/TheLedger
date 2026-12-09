@@ -33,7 +33,7 @@ export function SpendingChart() {
             contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 8px 30px rgba(0,0,0,0.08)' }}
             labelStyle={{ color: '#6b7280', marginBottom: '4px' }}
             itemStyle={{ color: '#111827', fontWeight: 600 }}
-            formatter={(value: any) => [`R ${Number(value).toLocaleString()}`, "Spend"]}
+            formatter={(value) => [`R ${Number(value).toLocaleString()}`, "Spend"]}
           />
           <Area 
             type="monotone" 

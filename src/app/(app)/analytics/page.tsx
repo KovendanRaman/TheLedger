@@ -10,7 +10,8 @@ import { PageTransition } from "@/frontend/components/page-transition";
 import { IS_MOCK_MODE, MOCK_TRANSACTIONS, MOCK_CATEGORIES } from "@/backend/lib/mock-data";
 import { getUserTransactions, getCategories, getUserIncomes, getUserProfile } from "@/backend/actions/data";
 import { getRecurringExpenses } from "@/backend/actions/allowance";
-import type { Transaction, Category, Income, RecurringExpense } from "@/backend/lib/types/database.types";
+import type { Transaction, Category, RecurringExpense } from "@/backend/lib/types/database.types";
+import type { ChartTooltipProps } from "@/frontend/components/chart-tooltip-types";
 import { formatCurrency } from "@/backend/lib/utils";
 import {
   ChevronLeft, TrendingUp,
@@ -42,26 +43,26 @@ function getCategoryById(categories: Category[], id: string | null) {
 
 // ─── Tooltip components ───────────────────────────────────────────────────────
 
-function BarTooltip({ active, payload, label }: any) {
+function BarTooltip({ active, payload, label }: ChartTooltipProps) {
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-white dark:bg-[#1a1a2e] px-4 py-3 rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.1)] border border-border/40 dark:border-white/10">
       <p className="text-[12px] font-bold text-muted-foreground mb-2">{label}</p>
-      {payload.map((entry: any, i: number) => (
+      {payload.map((entry, i) => (
         <div key={i} className="flex items-center gap-3 mb-1 last:mb-0">
           <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: entry.color }} />
           <span className="text-[13px] text-foreground flex-1 pr-4">{entry.name}</span>
-          <span className="text-[13px] font-bold font-mono">R{entry.value.toLocaleString("en-ZA")}</span>
+          <span className="text-[13px] font-bold font-mono">R{(entry.value ?? 0).toLocaleString("en-ZA")}</span>
         </div>
       ))}
     </div>
   );
 }
 
-function PieTooltip({ active, payload }: any) {
+function PieTooltip({ active, payload }: ChartTooltipProps) {
   if (!active || !payload?.length) return null;
-  const { name, color } = payload[0].payload;
-  const value = payload[0].value;
+  const { name, color } = payload[0].payload ?? {};
+  const value = payload[0].value ?? 0;
   return (
     <div className="bg-white dark:bg-[#1a1a2e] px-3 py-2 rounded-xl shadow-lg border border-border/50 dark:border-white/10 text-center">
       <p className="text-[11px] font-semibold text-muted-foreground mb-0.5">{name}</p>
@@ -148,7 +149,7 @@ function AnalyticsSkeleton({ appMode }: { appMode: "INVOICE" | "ALLOWANCE" }) {
 export default function AnalyticsPage() {
   const { appMode } = useAppMode();
   const [allTxns, setAllTxns] = useState<Transaction[]>([]);
-  const [allIncomes, setAllIncomes] = useState<any[]>([]);
+  const [allIncomes, setAllIncomes] = useState<Awaited<ReturnType<typeof getUserIncomes>>>([]);
   const [allDebits, setAllDebits] = useState<RecurringExpense[]>([]);
   const [categories, setCategories] = useState<Category[]>(MOCK_CATEGORIES);
   const [loading, setLoading] = useState(true);
@@ -440,7 +441,7 @@ export default function AnalyticsPage() {
     } finally {
       setPdfLoading(null);
     }
-  }, [filteredTxns, categories, period, pdfLoading]);
+  }, [filteredTxns, categories, periodLabel, pdfLoading]);
 
   return (
     <PageTransition className="min-h-screen bg-background pb-36 lg:pb-16">
@@ -885,7 +886,6 @@ export default function AnalyticsPage() {
                 {[
                   {
                     label: "Pending",
-                    sublabel: "awaiting invoice",
                     amount: statusData.pending,
                     count: statusData.pendingCount,
                     icon: Clock,
@@ -894,7 +894,6 @@ export default function AnalyticsPage() {
                   },
                   {
                     label: "Invoiced",
-                    sublabel: "on open invoice",
                     amount: statusData.invoiced,
                     count: statusData.invoicedCount,
                     icon: FileCheck,
@@ -903,14 +902,13 @@ export default function AnalyticsPage() {
                   },
                   {
                     label: "Settled",
-                    sublabel: "paid by parent",
                     amount: statusData.settled,
                     count: statusData.settledCount,
                     icon: CheckCircle2,
                     bg: "bg-emerald-50 dark:bg-emerald-500/20",
                     text: "text-emerald-600 dark:text-emerald-400",
                   },
-                ].map(({ label, sublabel, amount, count, icon: Icon, bg, text }) => (
+                ].map(({ label, amount, count, icon: Icon, bg, text }) => (
                   <div key={label} className={cn("rounded-[1.25rem] p-3 sm:p-3.5", bg)}>
                     <div className="w-7 h-7 rounded-full bg-white dark:bg-[#1a1a2e] flex items-center justify-center mb-2 shadow-sm">
                       <Icon className={cn("h-3.5 w-3.5", text)} />

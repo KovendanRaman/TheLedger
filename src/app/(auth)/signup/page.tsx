@@ -8,7 +8,7 @@ import { Button } from "@/frontend/components/ui/button";
 import { Input } from "@/frontend/components/ui/input";
 import { Label } from "@/frontend/components/ui/label";
 import { Loader2, BookOpen, AlertCircle, CheckCircle2, Eye, EyeOff, Receipt, Wallet } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/backend/lib/utils";
 
 export default function SignupPage() {
   const [fullName, setFullName] = useState("");

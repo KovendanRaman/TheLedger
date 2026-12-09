@@ -48,6 +48,9 @@ export function NavigationLoader() {
     return () => {
       document.removeEventListener("click", handleClick, true);
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      // fadeRef holds a timer id, not a DOM node: reading the latest value at
+      // cleanup is intended so any pending fade timer is cleared.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       if (fadeRef.current) clearTimeout(fadeRef.current);
     };
   }, [pathname]);

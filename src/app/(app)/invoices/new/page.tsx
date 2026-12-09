@@ -22,7 +22,7 @@ import {
   ExternalLink,
   Receipt,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/backend/lib/utils";
 
 type Step = "select" | "success";
 

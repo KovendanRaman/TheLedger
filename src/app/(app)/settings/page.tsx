@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { signOut } from "next-auth/react";
 import { getUserProfile, getParentalLinksForUser } from "@/backend/actions/data";
 import { updateSharingEnabled } from "@/backend/actions/auth";
+import { todayISO } from "@/backend/lib/cycle";
 import {
   updateAppMode,
   updateAllowanceResetDay,
@@ -27,7 +28,6 @@ import { IS_MOCK_MODE, MOCK_PROFILE, MOCK_PARENTAL_LINKS } from "@/backend/lib/m
 import {
   createParentalLink,
   deleteParentalLink,
-  getParentalLinks,
   updateParentalLinkLabel,
 } from "@/backend/actions/parental-links";
 import {
@@ -203,7 +203,7 @@ function AddIncomeForm({ onAdd, onCancel }: { onAdd: (i: Income) => void; onCanc
   const [source, setSource] = useState("");
   const [amount, setAmount] = useState("");
   const [isRecurring, setIsRecurring] = useState(false);
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(todayISO());
   const [isPending, startTransition] = useTransition();
 
   function handleCreate() {

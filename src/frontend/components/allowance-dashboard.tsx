@@ -12,10 +12,9 @@ import { cn } from "@/backend/lib/utils";
 
 interface Props {
   data: AllowanceDashboardData;
-  firstName: string;
 }
 
-export function AllowanceDashboard({ data, firstName }: Props) {
+export function AllowanceDashboard({ data }: Props) {
   const {
     safeToSpend,
     baseline,

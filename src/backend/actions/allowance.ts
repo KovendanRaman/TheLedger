@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/backend/lib/db";
 import { users, incomes, recurringExpenses } from "@/backend/lib/db/schema";
 import { auth } from "@/backend/lib/auth";
+import { todayISO } from "@/backend/lib/cycle";
 import type { AppMode, Income, RecurringExpense } from "@/backend/lib/types/database.types";
 
 // ─── Helpers ──────────────────────────────────────────────────
@@ -79,7 +80,7 @@ export async function addIncome(formData: FormData): Promise<{ error?: string }>
     const amount = parseFloat(formData.get("amount") as string);
     const source = (formData.get("source") as string).trim();
     const isRecurring = formData.get("is_recurring") === "true";
-    const date = (formData.get("date") as string) || new Date().toISOString().split("T")[0];
+    const date = (formData.get("date") as string) || todayISO();
 
     if (isNaN(amount) || amount <= 0) throw new Error("Invalid amount.");
     if (!source) throw new Error("Source is required.");
@@ -102,7 +103,7 @@ export async function updateIncome(
     const amount = parseFloat(formData.get("amount") as string);
     const source = (formData.get("source") as string).trim();
     const isRecurring = formData.get("is_recurring") === "true";
-    const date = (formData.get("date") as string) || new Date().toISOString().split("T")[0];
+    const date = (formData.get("date") as string) || todayISO();
 
     if (isNaN(amount) || amount <= 0) throw new Error("Invalid amount.");
     if (!source) throw new Error("Source is required.");

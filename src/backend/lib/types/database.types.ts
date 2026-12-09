@@ -97,6 +97,7 @@ export interface AllowanceDashboardData {
   obligations: number;
   variableSpend: number;
   cycleStart: string;
+  /** Last day of the cycle, inclusive (YYYY-MM-DD). */
   cycleEnd: string;
   recentTxns: Transaction[];
   recurringExpenses: RecurringExpense[];

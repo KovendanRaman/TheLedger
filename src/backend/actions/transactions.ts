@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/backend/lib/db";
 import { transactions, invoices } from "@/backend/lib/db/schema";
 import { auth } from "@/backend/lib/auth";
+import { todayISO } from "@/backend/lib/cycle";
 import { getMonthLabel } from "@/backend/lib/utils";
 
 async function getAuthUserId(): Promise<string> {
@@ -22,7 +23,7 @@ export async function addTransaction(formData: FormData) {
   const description = (formData.get("description") as string).trim();
   const categoryId = (formData.get("category_id") as string) || null;
   const isInvoicable = formData.get("is_invoicable") === "true";
-  const date = (formData.get("date") as string) || new Date().toISOString().split("T")[0];
+  const date = (formData.get("date") as string) || todayISO();
 
   if (isNaN(amount) || amount <= 0) throw new Error("Invalid amount.");
   if (!description) throw new Error("Description is required.");
@@ -52,7 +53,7 @@ export async function updateTransaction(id: string, formData: FormData) {
   const description = (formData.get("description") as string).trim();
   const categoryId = (formData.get("category_id") as string) || null;
   const isInvoicable = formData.get("is_invoicable") === "true";
-  const date = (formData.get("date") as string) || new Date().toISOString().split("T")[0];
+  const date = (formData.get("date") as string) || todayISO();
 
   if (isNaN(amount) || amount <= 0) throw new Error("Invalid amount.");
   if (!description) throw new Error("Description is required.");
@@ -134,38 +135,42 @@ export async function generateInvoice(transactionIds?: string[]): Promise<string
     throw new Error("None of the selected transactions are eligible.");
   }
 
-  const total = selected.reduce((s, t) => s + Number(t.amount), 0);
+  // Sum in cents to avoid floating-point drift.
+  const totalCents = selected.reduce((s, t) => s + Math.round(Number(t.amount) * 100), 0);
+  const total = (totalCents / 100).toFixed(2);
 
-  const [invoice] = await db
-    .insert(invoices)
-    .values({
+  // The id is generated up front so the invoice insert and the transaction
+  // update can run in a single atomic batch (neon-http batch = one transaction).
+  const invoiceId = crypto.randomUUID();
+
+  await db.batch([
+    db.insert(invoices).values({
+      id: invoiceId,
       userId,
       monthLabel: getMonthLabel(),
-      totalAmount: String(total),
+      totalAmount: total,
       status: "open",
-    })
-    .returning();
-
-  try {
-    await db
+    }),
+    db
       .update(transactions)
-      .set({ status: "invoiced", invoiceId: invoice.id })
+      .set({ status: "invoiced", invoiceId })
       .where(
-        inArray(
-          transactions.id,
-          selected.map((t) => t.id)
+        and(
+          eq(transactions.userId, userId),
+          eq(transactions.status, "pending"),
+          inArray(
+            transactions.id,
+            selected.map((t) => t.id)
+          )
         )
-      );
-  } catch {
-    await db.delete(invoices).where(eq(invoices.id, invoice.id));
-    throw new Error("Failed to generate invoice. Please try again.");
-  }
+      ),
+  ]);
 
   revalidatePath("/dashboard");
   revalidatePath("/invoices");
   revalidatePath("/expenses");
 
-  return invoice.id;
+  return invoiceId;
 }
 
 // ─── Revoke invoice ───────────────────────────────────────────
@@ -182,14 +187,18 @@ export async function revokeInvoice(invoiceId: string) {
   if (!invoice) throw new Error("Invoice not found or not authorised.");
   if (invoice.status === "paid") throw new Error("Cannot revoke a paid invoice.");
 
-  // Reset all linked transactions back to pending / invoicable
-  await db
-    .update(transactions)
-    .set({ status: "pending", invoiceId: null })
-    .where(eq(transactions.invoiceId, invoiceId));
-
-  // Delete the invoice record
-  await db.delete(invoices).where(eq(invoices.id, invoiceId));
+  // Reset linked transactions to pending and delete the invoice, atomically.
+  await db.batch([
+    db
+      .update(transactions)
+      .set({ status: "pending", invoiceId: null })
+      .where(
+        and(eq(transactions.invoiceId, invoiceId), eq(transactions.userId, userId))
+      ),
+    db
+      .delete(invoices)
+      .where(and(eq(invoices.id, invoiceId), eq(invoices.userId, userId))),
+  ]);
 
   revalidatePath("/dashboard");
   revalidatePath("/invoices");
@@ -200,15 +209,27 @@ export async function revokeInvoice(invoiceId: string) {
 export async function markInvoicePaid(invoiceId: string) {
   const userId = await getAuthUserId();
 
-  await db
-    .update(invoices)
-    .set({ status: "paid" })
-    .where(and(eq(invoices.id, invoiceId), eq(invoices.userId, userId)));
+  // Verify ownership before touching any rows.
+  const [invoice] = await db
+    .select({ id: invoices.id })
+    .from(invoices)
+    .where(and(eq(invoices.id, invoiceId), eq(invoices.userId, userId)))
+    .limit(1);
 
-  await db
-    .update(transactions)
-    .set({ status: "paid" })
-    .where(eq(transactions.invoiceId, invoiceId));
+  if (!invoice) throw new Error("Invoice not found or not authorised.");
+
+  await db.batch([
+    db
+      .update(invoices)
+      .set({ status: "paid" })
+      .where(and(eq(invoices.id, invoiceId), eq(invoices.userId, userId))),
+    db
+      .update(transactions)
+      .set({ status: "paid" })
+      .where(
+        and(eq(transactions.invoiceId, invoiceId), eq(transactions.userId, userId))
+      ),
+  ]);
 
   revalidatePath("/dashboard");
   revalidatePath("/invoices");

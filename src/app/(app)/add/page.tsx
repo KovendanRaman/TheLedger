@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { addTransaction } from "@/backend/actions/transactions";
 import { getCategories } from "@/backend/actions/data";
 import { addIncome } from "@/backend/actions/allowance";
+import { todayISO } from "@/backend/lib/cycle";
 import { Button } from "@/frontend/components/ui/button";
 import { Input } from "@/frontend/components/ui/input";
 import { Label } from "@/frontend/components/ui/label";
@@ -38,14 +39,14 @@ export default function AddTransactionPage() {
   const [description, setDescription] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [isInvoicable, setIsInvoicable] = useState(false);
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(todayISO());
   const [categories, setCategories] = useState<Category[]>([]);
 
   // Income State
   const [incAmount, setIncAmount] = useState("");
   const [incSource, setIncSource] = useState("");
   const [incRecurring, setIncRecurring] = useState(false);
-  const [incDate, setIncDate] = useState(new Date().toISOString().split("T")[0]);
+  const [incDate, setIncDate] = useState(todayISO());
 
   useEffect(() => {
     if (IS_MOCK_MODE) {

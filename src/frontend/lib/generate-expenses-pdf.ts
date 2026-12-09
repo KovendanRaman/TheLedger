@@ -1,5 +1,6 @@
 import type { Transaction, Category } from "@/backend/lib/types/database.types";
 import { format, parseISO } from "date-fns";
+import type { Styles } from "jspdf-autotable";
 
 function fmt(amount: number) {
   return `R ${amount.toLocaleString("en-ZA", {
@@ -183,7 +184,7 @@ export async function downloadExpensesPDF(
   if (isTotalReport) headRow.push("Type");
   headRow.push("Amount");
 
-  const columnStyles: any = {
+  const columnStyles: Record<number, Partial<Styles>> = {
     0: { cellWidth: 28 },
     1: { cellWidth: "auto" },
     2: { cellWidth: 32 },
@@ -216,7 +217,7 @@ export async function downloadExpensesPDF(
     },
     columnStyles,
     margin: { left: 14, right: 14 },
-    didDrawPage: (data) => {
+    didDrawPage: () => {
       // Footer on each page
       const pageH = doc.internal.pageSize.height;
       doc.setDrawColor(229, 231, 235);
@@ -231,7 +232,8 @@ export async function downloadExpensesPDF(
   });
 
   // ── Total block ───────────────────────────────────────────────
-  const finalY = (doc as any).lastAutoTable.finalY + 6;
+  // jspdf-autotable attaches lastAutoTable to the doc but does not type it.
+  const finalY = (doc as typeof doc & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 6;
   const totalBlockX = W - 14 - 60;
 
   doc.setDrawColor(229, 231, 235);
