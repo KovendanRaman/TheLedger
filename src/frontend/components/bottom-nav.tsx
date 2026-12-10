@@ -11,6 +11,41 @@ import { NAV_ICONS } from "@/frontend/components/nav-icons";
 
 const isActive = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
+const TYPING_INPUTS = new Set(["text", "search", "email", "number", "tel", "url", "password", "date", ""]);
+
+/** True while something on the page needs the bottom of the screen: an open pop-up, or the keyboard. */
+function useNavShouldHide(): boolean {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [typing, setTyping] = useState(false);
+
+  useEffect(() => {
+    // Any modal pop-up except the nav's own "More" sheet.
+    const check = () =>
+      setDialogOpen(!!document.querySelector('[aria-modal="true"]:not([data-nav-sheet])'));
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-modal"] });
+
+    // On phones the keyboard pushes fixed bars up over the field being typed in.
+    const isTypingTarget = (el: EventTarget | null) =>
+      el instanceof HTMLTextAreaElement ||
+      el instanceof HTMLSelectElement ||
+      (el instanceof HTMLInputElement && TYPING_INPUTS.has(el.type));
+    const onFocusIn = (e: FocusEvent) => setTyping(isTypingTarget(e.target));
+    const onFocusOut = () => setTyping(false);
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+    };
+  }, []);
+
+  return dialogOpen || typing;
+}
+
 /**
  * Phone navigation: Home, Activity, the central Add button, the most useful
  * section that's switched on, and More (everything else) in a bottom sheet.
@@ -20,6 +55,7 @@ export function BottomNav({ className }: { className?: string }) {
   const { features } = useFeatures();
   const { bar, more } = mobileNav(features);
   const [moreOpen, setMoreOpen] = useState(false);
+  const hidden = useNavShouldHide();
   const moreActive = more.some((i) => isActive(pathname, i.href));
 
   useEffect(() => setMoreOpen(false), [pathname]);
@@ -50,9 +86,9 @@ export function BottomNav({ className }: { className?: string }) {
   return (
     <>
       {moreOpen && (
-        <div className="fixed inset-0 z-[60] lg:hidden" role="dialog" aria-modal="true" aria-label="More sections">
+        <div className="fixed inset-0 z-[60] lg:hidden" role="dialog" aria-modal="true" aria-label="More sections" data-nav-sheet>
           <button className="absolute inset-0 bg-black/30" aria-label="Close" onClick={() => setMoreOpen(false)} />
-          <div className="absolute bottom-0 left-0 right-0 rounded-t-3xl bg-white dark:bg-[#1a1a2e] p-4 pb-10 shadow-2xl">
+          <div className="absolute bottom-0 left-0 right-0 rounded-t-3xl bg-white dark:bg-[#1a1a2e] p-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] shadow-2xl">
             <div className="flex items-center justify-between mb-3 px-1">
               <p className="text-[15px] font-bold">More</p>
               <button className="p-2 rounded-full hover:bg-muted/50" aria-label="Close" onClick={() => setMoreOpen(false)}>
@@ -82,7 +118,16 @@ export function BottomNav({ className }: { className?: string }) {
         </div>
       )}
 
-      <nav className={cn("fixed bottom-0 left-0 right-0 z-50 pb-safe lg:hidden", className)} aria-label="Main">
+      <nav
+        className={cn(
+          "fixed bottom-0 left-0 right-0 z-50 lg:hidden pb-[env(safe-area-inset-bottom)] transition-[transform,opacity] duration-200 ease-out",
+          hidden && "translate-y-full opacity-0 pointer-events-none",
+          className
+        )}
+        aria-label="Main"
+        aria-hidden={hidden || undefined}
+        inert={hidden || undefined}
+      >
         <div className="mx-auto max-w-md">
           <div className="mx-4 mb-6 flex items-center justify-around bg-white/80 dark:bg-[#1a1a2e]/80 backdrop-blur-xl border border-white/50 dark:border-white/10 rounded-[1.5rem] px-2 py-2 shadow-[0_8px_30px_rgb(0,0,0,0.06)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.3)]">
             {slots.map((slot) => {

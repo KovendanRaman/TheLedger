@@ -321,8 +321,11 @@ export default function EditTransactionPage() {
       {/* Delete confirmation overlay */}
       {showDeleteConfirm && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
           style={{ backgroundColor: "rgba(0,0,0,0.45)", backdropFilter: "blur(4px)" }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Delete transaction?"
         >
           <div className="bg-white dark:bg-[#1a1a2e] rounded-[2rem] p-6 w-full max-w-sm shadow-2xl">
             <div className="w-14 h-14 rounded-full bg-red-50 dark:bg-red-500/10 flex items-center justify-center mx-auto mb-4">
