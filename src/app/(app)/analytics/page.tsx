@@ -998,12 +998,12 @@ function CalendarAnalytics() {
         <>
           {/* Scrim */}
           <div
-            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm [animation:fade-in-overlay_200ms_ease-out]"
+            className="fixed inset-0 z-[55] bg-black/50 backdrop-blur-sm [animation:fade-in-overlay_200ms_ease-out]"
             onClick={() => setSheetOpen(false)}
           />
 
           {/* Sheet — slides up on mobile, scales in on desktop */}
-          <div className="fixed bottom-0 left-0 right-0 z-50 bg-white dark:bg-[#12122a] rounded-t-[2rem] shadow-2xl border-t border-border/20 dark:border-white/10 [animation:slide-up-sheet_300ms_cubic-bezier(0.32,0.72,0,1)] sm:bottom-auto sm:top-1/2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:-translate-y-1/2 sm:w-full sm:max-w-sm sm:rounded-[2rem] sm:border sm:[animation:scale-in-modal_200ms_ease-out]">
+          <div role="dialog" aria-modal="true" aria-label="Date range" className="fixed bottom-0 left-0 right-0 z-[60] pb-[env(safe-area-inset-bottom)] bg-white dark:bg-[#12122a] rounded-t-[2rem] shadow-2xl border-t border-border/20 dark:border-white/10 [animation:slide-up-sheet_300ms_cubic-bezier(0.32,0.72,0,1)] sm:bottom-auto sm:top-1/2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:-translate-y-1/2 sm:w-full sm:max-w-sm sm:rounded-[2rem] sm:border sm:[animation:scale-in-modal_200ms_ease-out]">
             {/* Drag handle — mobile only */}
             <div className="flex justify-center pt-3 pb-1 sm:hidden">
               <div className="w-10 h-1 rounded-full bg-border/60 dark:bg-white/20" />

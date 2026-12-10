@@ -539,9 +539,9 @@ function ScheduleForm({
   const usesDay = (frequency === "monthly" || frequency === "annual") && !onPayday;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="schedule-form-title">
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="schedule-form-title">
       <form
-        className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto bg-white dark:bg-[#1a1a2e] rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl"
+        className="w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#1a1a2e] rounded-t-3xl sm:rounded-3xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 space-y-4 shadow-2xl"
         onSubmit={(e) => {
           e.preventDefault();
           onSubmit(
